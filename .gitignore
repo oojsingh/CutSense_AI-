@@ -1,0 +1,32 @@
+# Virtual environment
+venv/
+.venv/
+env/
+ENV/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+
+# Edi temporary directories and cache
+edi_temp/
+
+# Test footage, rendered videos, and test script
+*.mp4
+*.mov
+*.avi
+*.mkv
+vari/
+script.txt
+video_descriptions.txt
+*_descriptions.txt
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/

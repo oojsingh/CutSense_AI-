@@ -1,0 +1,167 @@
+"""Merge visual descriptions + transcript into unified scenes."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from models import FrameDescription, TranscriptSegment, VideoScene
+from visual_analyzer import format_timestamp
+
+
+BOILERPLATE_WORDS = {
+    "the", "a", "an", "in", "on", "at", "of", "and", "with", "shows", "video",
+    "frame", "camera", "framing", "shot", "captures", "setting", "mood",
+    "background", "foreground", "appears", "visible", "suggesting", "indicating",
+    "reflecting", "outdoor", "bustling", "lively", "vibrant", "people", "crowd",
+    "scene", "displaying", "giving", "view", "image", "cut", "close", "up",
+    "medium", "wide", "establishing", "to", "is", "are", "by", "for", "from",
+    "it", "as", "that", "this", "be", "was", "were", "into", "over", "also",
+}
+
+
+def _content_words(text: str) -> set[str]:
+    import re
+    words = set(re.findall(r"[a-z0-9]+", text.lower()))
+    return words - BOILERPLATE_WORDS
+
+
+def _similarity(a: str, b: str) -> float:
+    """Keyword-overlap similarity between two descriptions, ignoring vision boilerplate."""
+    words_a = _content_words(a)
+    words_b = _content_words(b)
+    if not words_a or not words_b:
+        return 0.0
+    overlap = len(words_a & words_b)
+    return overlap / max(len(words_a), len(words_b))
+
+
+def _infer_mood(description: str) -> str:
+    """Infer mood from visual description keywords."""
+    desc = description.lower()
+    mood_keywords = {
+        "bright": "bright",
+        "sunny": "bright",
+        "dark": "dark",
+        "shadow": "dark",
+        "tense": "tense",
+        "dramatic": "dramatic",
+        "calm": "calm",
+        "peaceful": "calm",
+        "energetic": "energetic",
+        "fast": "energetic",
+        "happy": "cheerful",
+        "joyful": "cheerful",
+        "sad": "somber",
+        "gloomy": "somber",
+    }
+    for kw, mood in mood_keywords.items():
+        if kw in desc:
+            return mood
+    return "neutral"
+
+
+def build_scenes(
+    frame_descriptions: list[FrameDescription],
+    transcript_segments: list[TranscriptSegment],
+    similarity_threshold: float = 0.42,
+    source_file: str = "",
+) -> list[VideoScene]:
+    """Group consecutive similar frames into scenes and attach transcript."""
+    if not frame_descriptions:
+        return []
+
+    # Group consecutive similar frames into scenes
+    scenes_raw: list[list[FrameDescription]] = [[frame_descriptions[0]]]
+    for frame in frame_descriptions[1:]:
+        last_desc = scenes_raw[-1][-1].description
+        if _similarity(last_desc, frame.description) >= similarity_threshold:
+            scenes_raw[-1].append(frame)
+        else:
+            scenes_raw.append([frame])
+
+    # Estimate frame interval from timestamps
+    frame_interval = 1.0
+    if len(frame_descriptions) >= 2:
+        diffs = [
+            frame_descriptions[i].timestamp - frame_descriptions[i - 1].timestamp
+            for i in range(1, min(10, len(frame_descriptions)))
+            if frame_descriptions[i].timestamp > frame_descriptions[i - 1].timestamp
+        ]
+        if diffs:
+            frame_interval = sum(diffs) / len(diffs)
+
+    scenes: list[VideoScene] = []
+    for idx, group in enumerate(scenes_raw, start=1):
+        start_time = group[0].timestamp
+        end_time = group[-1].timestamp + frame_interval  # accurate scene end based on FPS
+
+        # Merge descriptions: take the most common keywords / use the longest
+        merged_desc = max((f.description for f in group), key=len)
+
+        # Find overlapping transcript segments
+        dialogue_parts: list[str] = []
+        for seg in transcript_segments:
+            if seg.start_time < end_time and seg.end_time > start_time:
+                dialogue_parts.append(seg.text)
+
+        dialogue = " ".join(dialogue_parts) if dialogue_parts else None
+        mood = _infer_mood(merged_desc)
+
+        scenes.append(
+            VideoScene(
+                scene_id=idx,
+                source_file=source_file,
+                start_time=start_time,
+                end_time=end_time,
+                visual_description=merged_desc,
+                dialogue=dialogue,
+                mood=mood,
+            )
+        )
+
+    return scenes
+
+
+def format_scenes_text(
+    scenes: list[VideoScene],
+    video_name: str = "",
+) -> str:
+    """Format a list of VideoScene objects into readable timestamped text."""
+    lines: list[str] = []
+    title = f"Detected Scenes & Dialogue for: {video_name}" if video_name else "Detected Scenes & Dialogue"
+    lines.append("-" * max(len(title), 60))
+    lines.append(title)
+    lines.append("-" * max(len(title), 60))
+    lines.append("")
+
+    if not scenes:
+        lines.append("(No scenes detected)")
+        return "\n".join(lines)
+
+    for s in scenes:
+        start_str = format_timestamp(s.start_time)
+        end_str = format_timestamp(s.end_time)
+        mood_str = f" | Mood: {s.mood}" if s.mood else ""
+        lines.append(f"Scene {s.scene_id} [{start_str} - {end_str}] ({s.start_time:.1f}s - {s.end_time:.1f}s){mood_str}")
+        if s.source_file:
+            lines.append(f"  Source: {s.source_file}")
+        lines.append(f"  Visual: {s.visual_description}")
+        if s.dialogue:
+            lines.append(f"  Dialogue: \"{s.dialogue}\"")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def write_scenes_to_file(
+    scenes: list[VideoScene],
+    output_path: str | Path,
+    video_name: str = "",
+) -> str:
+    """Write timestamped scene breakdown to a text file and return the path."""
+    out_file = Path(output_path)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    content = format_scenes_text(scenes, video_name=video_name)
+    with open(out_file, "w", encoding="utf-8") as f:
+        f.write(content + "\n")
+    return str(out_file.resolve())

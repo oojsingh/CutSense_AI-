@@ -1,0 +1,253 @@
+"""Reviewer: watch rendered video frames vs script → score + feedback (closed loop)."""
+
+from __future__ import annotations
+
+import json
+import re
+
+import requests
+from rich.console import Console
+
+from config import Config
+from frame_extractor import extract_frames, cleanup_frames
+from models import FrameDescription, ReviewIssue, ReviewResult
+from visual_analyzer import analyze_frames, format_timestamp
+
+console = Console()
+
+BOILERPLATE_WORDS = {
+    "the", "a", "an", "in", "on", "at", "of", "and", "with", "shows", "video",
+    "frame", "camera", "framing", "shot", "captures", "setting", "mood",
+    "background", "foreground", "appears", "visible", "suggesting", "indicating",
+    "reflecting", "outdoor", "bustling", "lively", "vibrant", "people", "crowd",
+    "scene", "displaying", "giving", "view", "image", "cut", "close", "up",
+    "medium", "wide", "establishing",
+}
+
+
+def _extract_content_words(text: str) -> set[str]:
+    words = set(re.findall(r"[a-z0-9]+", text.lower()))
+    return words - BOILERPLATE_WORDS
+
+
+def _is_similar_frame(desc_a: str, desc_b: str, threshold: float = 0.50) -> bool:
+    wa = _extract_content_words(desc_a)
+    wb = _extract_content_words(desc_b)
+    if not wa or not wb:
+        return False
+    overlap = len(wa & wb)
+    sim = overlap / max(len(wa), len(wb))
+    return sim >= threshold
+
+
+def _format_rendered_timeline(frame_descs: list[FrameDescription]) -> str:
+    """Group consecutive similar frames from rendered video into a clean shot timeline."""
+    if not frame_descs:
+        return "(No frames extracted from rendered video)"
+
+    shots: list[dict] = []
+    for fd in frame_descs:
+        t = fd.timestamp
+        desc = fd.description.strip()
+        if not shots:
+            shots.append({"start": t, "end": t + 1.0, "desc": desc, "count": 1})
+        else:
+            prev = shots[-1]
+            if _is_similar_frame(prev["desc"], desc):
+                prev["end"] = t + 1.0
+                prev["count"] += 1
+            else:
+                shots.append({"start": t, "end": t + 1.0, "desc": desc, "count": 1})
+
+    lines: list[str] = []
+    for idx, s in enumerate(shots, 1):
+        s_start = format_timestamp(s["start"])
+        s_end = format_timestamp(s["end"])
+        lines.append(f"  Shot {idx} [{s_start} - {s_end}] ({s['start']:.1f}s - {s['end']:.1f}s): {s['desc']}")
+    return "\n".join(lines)
+
+
+def _build_prompt(
+    script: str,
+    timeline_text: str,
+    iteration: int,
+) -> str:
+    return f"""You are a professional film supervisor and script compliance auditor.
+Your job is to strictly evaluate whether the rendered video adheres to the provided script in both chronological narrative sequence and content coverage.
+
+ORIGINAL SCRIPT:
+{script}
+
+RENDERED VIDEO TIMELINE (shot-by-shot from the rendered output):
+{timeline_text}
+
+EVALUATION RUBRIC & DEDUCTIONS:
+1. CHRONOLOGICAL ORDER (Weight: 35 points)
+   - The video MUST follow the script's chronological progression from Scene 1 to the final Credits card.
+   - If scenes occur out of order or jump backwards in the storyline, deduct 30-40 points and file an issue with issue_type: "order_error", severity: "critical".
+2. SCRIPT COVERAGE (Weight: 35 points)
+   - Every major scene/chapter described in the script MUST be represented in the video.
+   - For every missing scene (e.g., missing Prakash volunteer, missing digital GPS/command center, missing safety hub SOS, or missing title card), deduct 20-30 points and file an issue with issue_type: "missing_coverage", severity: "critical".
+3. VISUAL MATCH & ACCURACY (Weight: 20 points)
+   - The visual content must faithfully depict what is described in the script for that scene.
+   - If footage is mismatched or irrelevant, deduct 15-20 points and file an issue with issue_type: "wrong_clip", severity: "critical" or "major".
+4. PACING & TRANSITIONS (Weight: 10 points)
+   - Shots should have sensible durations (3 to 8 seconds). Abrupt or lingering cuts are "bad_pacing" (severity "minor" or "major").
+
+STRICT PASS/FAIL CRITERIA:
+- Maximum score is 100.
+- PASS THRESHOLD is 80 points.
+- If there is ANY "critical" severity issue (such as order_error, missing_coverage, or wrong_clip), the score CANNOT exceed 65, and passed MUST be false.
+- DO NOT default to a high score. Grade objectively based on actual compliance with the script.
+
+Return ONLY a valid JSON object matching this schema (do not include markdown ticks, no extra text):
+{{
+  "score": <calculated integer score between 0 and 100>,
+  "passed": <true ONLY if score >= 80 AND zero critical issues, otherwise false>,
+  "issues": [
+    {{
+      "issue_type": "order_error|missing_coverage|wrong_clip|bad_pacing",
+      "severity": "critical|major|minor",
+      "description": "<specific details of how the video failed compliance>",
+      "affected_script_section": "<exact scene name or number from the script>",
+      "suggestion": "<actionable fix for the AI editor in the next iteration>"
+    }}
+  ],
+  "feedback_summary": "<concise summary of script compliance and main issues to fix>",
+  "iteration": {iteration}
+}}"""
+
+
+def _parse_response(raw: str, iteration: int = 1) -> ReviewResult:
+    raw = raw.strip()
+    # Strip reasoning tags if emitted
+    raw = re.sub(r"<think>[\s\S]*?</think>", "", raw, flags=re.IGNORECASE).strip()
+    raw = re.sub(r"^```(?:json)?\s*", "", raw)
+    raw = re.sub(r"\s*```$", "", raw)
+
+    data = None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        match = re.search(r"\{[\s\S]*\}", raw)
+        if match:
+            try:
+                data = json.loads(match.group(0))
+            except json.JSONDecodeError:
+                pass
+
+    if not data or not isinstance(data, dict):
+        # Fallback: extract score and passed with regex
+        score_match = re.search(r'"score"\s*:\s*(\d+)', raw)
+        passed_match = re.search(r'"passed"\s*:\s*(true|false)', raw, flags=re.IGNORECASE)
+        score = int(score_match.group(1)) if score_match else 50
+        passed = (passed_match.group(1).lower() == "true") if passed_match else (score >= 80)
+        return ReviewResult(
+            score=min(score, 60),
+            passed=False,
+            issues=[
+                ReviewIssue(
+                    issue_type="missing_coverage",
+                    severity="critical",
+                    description="Could not parse structured reviewer output; review failed.",
+                    affected_script_section="All",
+                    suggestion="Re-evaluate with structured JSON.",
+                )
+            ],
+            feedback_summary="Review JSON parsing failed — defaulting to failing score.",
+            iteration=iteration,
+        )
+
+    # Parse issues
+    issues: list[ReviewIssue] = []
+    for item in data.get("issues", []):
+        try:
+            issues.append(ReviewIssue(**item))
+        except Exception:
+            pass
+
+    score = int(data.get("score", 50))
+    passed = bool(data.get("passed", False))
+    summary = str(data.get("feedback_summary", ""))
+
+    # Programmatic enforcement of script compliance
+    has_critical = any(i.severity == "critical" for i in issues)
+    
+    # Calculate penalty-based score floor
+    penalties = sum(
+        35 if i.severity == "critical" else (15 if i.severity == "major" else 5)
+        for i in issues
+    )
+    max_allowable_score = max(0, 100 - penalties)
+    score = min(score, max_allowable_score)
+
+    if has_critical:
+        # Any critical issue (order error, missing scene, wrong clip) MUST fail review
+        passed = False
+        score = min(score, 65)
+
+    if score < 80:
+        passed = False
+
+    return ReviewResult(
+        score=score,
+        passed=passed,
+        issues=issues,
+        feedback_summary=summary,
+        iteration=data.get("iteration", iteration),
+    )
+
+
+def review_video(
+    rendered_video: str,
+    script: str,
+    iteration: int,
+    model: str | None = None,
+    fps: int | None = None,
+) -> ReviewResult:
+    """Review rendered video against script using Ollama vision + LLM."""
+    cfg = Config()
+    model = model or cfg.vision_model
+
+    console.print(f"🔍 Reviewing... (iteration {iteration})")
+
+    # Extract frames from rendered video (1fps is sufficient for script review)
+    frames = extract_frames(rendered_video, fps=fps or 1)
+    frame_descs = analyze_frames(frames, model=model)
+    cleanup_frames()
+
+    timeline_text = _format_rendered_timeline(frame_descs)
+    prompt = _build_prompt(script, timeline_text, iteration)
+
+    resp = requests.post(
+        f"{cfg.ollama_url}/api/generate",
+        json={
+            "model": cfg.llm_model,
+            "prompt": prompt,
+            "format": "json",
+            "think": False,
+            "stream": False,
+            "options": {
+                "num_ctx": 8192,
+                "num_predict": 4096,
+                "temperature": 0.1,
+            },
+        },
+        timeout=180,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(f"Ollama review request failed: {resp.text[:300]}")
+
+    raw = resp.json().get("response", "")
+    result = _parse_response(raw, iteration=iteration)
+
+    console.print(f"   Score: {result.score}/100")
+    if result.issues:
+        for issue in result.issues:
+            console.print(f"   ❌ [{issue.severity}] {issue.description}")
+    if result.passed:
+        console.print("   ✅ Passed review")
+    else:
+        console.print("   ❌ Failed review (requires refinement)")
+
+    return result
