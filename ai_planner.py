@@ -6,11 +6,16 @@ import json
 import os
 import re
 
+from typing import TYPE_CHECKING
+
 import requests
 from rich.console import Console
 
 from config import Config
-from models import EditInstruction, EditPlan, ReviewResult, VideoScene
+from models import EditInstruction, EditPlan, ReviewResult, VideoScene, VideoStyle
+
+if TYPE_CHECKING:
+    from vector_store import FootageVectorStore
 
 console = Console()
 
@@ -47,58 +52,219 @@ def _summarize_scenes(scenes: list[VideoScene]) -> list[VideoScene]:
     return condensed
 
 
-def _keyword_fallback(scenes: list[VideoScene], script: str) -> EditPlan:
-    """Chronological fallback: select scenes aligned with the script's narrative sequence."""
-    narrative_beats = [
-        ("Scene 1: The Sacred Walk", ["shot 1", "shot_1", "procession", "pilgrims"]),
-        ("Scene 1: The Sacred Walk", ["shot 2", "shot_2", "elderly", "ananda"]),
-        ("Scene 2: Congestion & Gaps", ["shot 3", "shot_3", "crowd", "market"]),
-        ("Scene 3: Meet Prakash", ["shot 6", "shot_6", "vest", "badge", "prakash"]),
-        ("Scene 4: Dynamic Mobility", ["shot 5", "shot_5", "map", "gps"]),
-        ("Scene 4: Dynamic Mobility", ["shot 8", "shot_8", "command", "police", "monitors"]),
-        ("Scene 5: Safety Hub & Corridors", ["shot 7", "shot_7", "highway", "corridor"]),
-        ("Scene 5: Safety Hub & Corridors", ["shot 9", "shot_9", "sos", "safety", "report"]),
-        ("Scene 10: Title & Credits", ["end_screen", "project_end", "title", "credits"]),
-    ]
+def _extract_script_timecodes(script: str) -> dict:
+    """Extract explicit timecodes and scene durations from the screenplay if present."""
+    def _parse_tc(s: str) -> float:
+        parts = [float(p) for p in s.strip().split(":")]
+        if len(parts) == 2:
+            return parts[0] * 60 + parts[1]
+        elif len(parts) == 3:
+            return parts[0] * 3600 + parts[1] * 60 + parts[2]
+        return float(parts[0])
 
-    chosen_scenes: list[tuple[str, VideoScene]] = []
+    tc_pattern = re.compile(r"(?:Timecode\s*:\s*)?(\d+:\d{2})\s*[–\-—]\s*(\d+:\d{2})")
+    blocks = re.split(r"(?i)(?=(?:Scene\s+\d+|Beat\s+\d+))", script)
+    scene_targets = []
+    for b in blocks:
+        b = b.strip()
+        if not b:
+            continue
+        first_line = b.splitlines()[0].strip()
+        if re.match(r"(?i)^Scene\s+\d+", first_line):
+            m = tc_pattern.search(b)
+            if m:
+                s_sec = _parse_tc(m.group(1))
+                e_sec = _parse_tc(m.group(2))
+                scene_targets.append({
+                    "title": first_line,
+                    "start": s_sec,
+                    "end": e_sec,
+                    "duration": max(1.0, e_sec - s_sec),
+                })
+
+    if not scene_targets:
+        all_tcs = tc_pattern.findall(script)
+        if all_tcs:
+            for i, (start_str, end_str) in enumerate(all_tcs):
+                s_sec = _parse_tc(start_str)
+                e_sec = _parse_tc(end_str)
+                scene_targets.append({
+                    "title": f"Scene {i+1}",
+                    "start": s_sec,
+                    "end": e_sec,
+                    "duration": max(1.0, e_sec - s_sec),
+                })
+
+    has_timecodes = len(scene_targets) > 0
+    total_dur = max((s["end"] for s in scene_targets), default=0.0) if has_timecodes else 0.0
+
+    return {
+        "has_timecodes": has_timecodes,
+        "total_target_seconds": total_dur,
+        "scene_targets": scene_targets,
+    }
+
+
+def _keyword_fallback(
+    scenes: list[VideoScene],
+    script: str,
+    vector_store: FootageVectorStore | None = None,
+    blank_beats: set[str] | None = None,
+    skip_beats: set[str] | None = None,
+    style: VideoStyle | None = None,
+) -> EditPlan:
+    """Dynamic script-driven fallback: maps arbitrary script beats to footage using semantic RAG and keyword extraction."""
+    # 1. Dynamically extract narrative beats from whatever script is provided
+    beats = _extract_script_beats(script)
+
+    # 2. Extract timecode targets if present in the script
+    tc_info = _extract_script_timecodes(script)
+    has_timecodes = tc_info["has_timecodes"]
+    scene_targets = {st["title"].lower(): st for st in tc_info.get("scene_targets", [])}
+
+    # Reference style pacing target duration
+    style_asl = 5.0
+    if style and style.editing_metrics and "average_shot_length_sec" in style.editing_metrics:
+        style_asl = max(1.5, min(10.0, float(style.editing_metrics["average_shot_length_sec"])))
+
     used_scene_ids = set()
-
-    for section_name, kws in narrative_beats:
-        best_scene = None
-        for s in scenes:
-            if s.scene_id in used_scene_ids:
-                continue
-            src_lower = (s.source_file or "").lower()
-            desc_lower = (s.visual_description or "").lower()
-            if any(kw in src_lower for kw in kws) or any(kw in desc_lower for kw in kws):
-                best_scene = s
-                break
-        if best_scene:
-            chosen_scenes.append((section_name, best_scene))
-            used_scene_ids.add(best_scene.scene_id)
-
-    if not chosen_scenes:
-        chosen_scenes = [("Scene", s) for s in scenes[:8]]
-
     instructions = []
-    for i, (section, scene) in enumerate(chosen_scenes, start=1):
-        instructions.append(
-            EditInstruction(
-                order=i,
-                source_file=scene.source_file,
-                source_start=scene.start_time,
-                source_end=min(scene.start_time + 5.0, scene.end_time),
-                script_section=section,
-                reason=f"Chronological script alignment: {scene.visual_description[:70]}",
-            )
-        )
 
+    for i, (beat_title, beat_text) in enumerate(beats, start=1):
+        if skip_beats and any(s.lower() in beat_title.lower() for s in skip_beats):
+            continue
+
+        is_blank = blank_beats and any(b.lower() in beat_title.lower() for b in blank_beats)
+
+        # Determine target duration dynamically from timecodes or reference style ASL
+        target_dur = style_asl
+        if has_timecodes:
+            for title_key, st in scene_targets.items():
+                if title_key in beat_title.lower() or beat_title.lower() in title_key:
+                    target_dur = st["duration"]
+                    break
+
+        if is_blank:
+            instructions.append(
+                EditInstruction(
+                    order=len(instructions) + 1,
+                    source_file="__BLANK__",
+                    source_start=0.0,
+                    source_end=target_dur,
+                    script_section=beat_title,
+                    reason=f"Intentional blank placeholder for {beat_title}",
+                    is_placeholder=True,
+                )
+            )
+            continue
+
+        best_scene = None
+
+        # 1. Use semantic RAG retrieval with the beat's actual title and text
+        if vector_store:
+            query = f"{beat_title}: {beat_text[:300]}"
+            matches = vector_store.retrieve_scenes(query, top_k=1, exclude_scene_ids=used_scene_ids)
+            if matches:
+                best_scene = matches[0]
+
+        # 2. Dynamic content keyword overlap between beat text and scene descriptions
+        if not best_scene:
+            beat_words = set(re.findall(r"[a-z0-9]{3,}", (beat_title + " " + beat_text).lower()))
+            best_overlap = 0
+            for s in scenes:
+                if s.scene_id in used_scene_ids:
+                    continue
+                s_words = set(re.findall(r"[a-z0-9]{3,}", ((s.visual_description or "") + " " + (s.dialogue or "")).lower()))
+                overlap = len(beat_words & s_words)
+                if overlap > best_overlap:
+                    best_overlap = overlap
+                    best_scene = s
+
+        # 3. Unused scene fallback in chronological sequence
+        if not best_scene:
+            for s in scenes:
+                if s.scene_id not in used_scene_ids:
+                    best_scene = s
+                    break
+
+        if best_scene:
+            used_scene_ids.add(best_scene.scene_id)
+            s_start = float(best_scene.start_time)
+            s_end = min(s_start + target_dur, float(best_scene.end_time))
+            if s_end <= s_start:
+                s_start = 0.0
+                s_end = min(target_dur, float(best_scene.end_time))
+
+            instructions.append(
+                EditInstruction(
+                    order=len(instructions) + 1,
+                    source_file=best_scene.source_file,
+                    source_start=s_start,
+                    source_end=s_end,
+                    script_section=beat_title,
+                    reason=f"Semantic alignment: {best_scene.visual_description[:70]}",
+                )
+            )
+        elif blank_beats is not None:
+            instructions.append(
+                EditInstruction(
+                    order=len(instructions) + 1,
+                    source_file="__BLANK__",
+                    source_start=0.0,
+                    source_end=target_dur,
+                    script_section=beat_title,
+                    reason=f"Blank placeholder for missing footage: {beat_title}",
+                    is_placeholder=True,
+                )
+            )
+
+    if not instructions and scenes:
+        # Emergency safety fallback if script has no parseable beats
+        for i, s in enumerate(scenes[:8], start=1):
+            instructions.append(
+                EditInstruction(
+                    order=i,
+                    source_file=s.source_file,
+                    source_start=s.start_time,
+                    source_end=min(s.start_time + 5.0, s.end_time),
+                    script_section="Footage",
+                    reason=f"Default sequence cut: {s.visual_description[:60]}",
+                )
+            )
+
+    total_planned = sum(float(instr.source_end) - float(instr.source_start) for instr in instructions)
     return EditPlan(
         instructions=instructions,
-        warnings=["Applied chronological sequence fallback alignment"],
-        summary=f"Chronologically aligned {len(instructions)} narrative scenes",
+        warnings=["Applied dynamic script-driven fallback alignment"],
+        summary=f"Dynamically aligned {len(instructions)} narrative scenes totaling ~{total_planned:.1f}s",
     )
+
+
+def _extract_script_beats(script: str) -> list[tuple[str, str]]:
+    """Extract narrative beats or scenes from the screenplay/script."""
+    lines = script.splitlines()
+    beats: list[tuple[str, str]] = []
+    current_title = ""
+    current_lines: list[str] = []
+
+    for line in lines:
+        stripped = line.strip()
+        if re.match(r"^(?:Scene\s+\d+|Act\s+[IVX\d]+|Chapter\s+\d+)", stripped, flags=re.IGNORECASE):
+            if current_title:
+                beats.append((current_title, "\n".join(current_lines).strip() or current_title))
+                current_lines = []
+            current_title = stripped
+        elif stripped:
+            current_lines.append(stripped)
+
+    if current_title or current_lines:
+        beats.append((current_title or "Story", "\n".join(current_lines).strip() or current_title or "Story"))
+
+    if not beats:
+        chunks = [p.strip() for p in script.split("\n\n") if len(p.strip()) > 30]
+        beats = [(f"Beat {i+1}", chunk) for i, chunk in enumerate(chunks)] if chunks else [("Story", script)]
+
+    return beats
 
 
 def _build_prompt(
@@ -106,6 +272,10 @@ def _build_prompt(
     script: str,
     feedback: str | None = None,
     iteration: int = 1,
+    rag_suggestions: str | None = None,
+    blank_beats: set[str] | None = None,
+    skip_beats: set[str] | None = None,
+    style: VideoStyle | None = None,
 ) -> str:
     scene_lines = []
     for s in scenes:
@@ -121,6 +291,37 @@ def _build_prompt(
         scene_lines.append(line)
     scenes_text = "\n".join(scene_lines)
 
+    rag_section = ""
+    if rag_suggestions:
+        rag_section = f"""
+VIDEO RAG SEMANTIC FOOTAGE MATCHES (Retrieved via dense embeddings):
+The AI vector store analyzed the script and found these top footage scenes for each story beat:
+{rag_suggestions}
+Use these high-confidence footage recommendations when mapping scenes to script sections!
+"""
+
+    blank_section = ""
+    if blank_beats:
+        blank_section = f"""
+INTENTIONAL BLANK PLACEHOLDERS (No raw footage available):
+The user requested that the following script sections be kept as BLANK SCREEN PLACEHOLDERS in the edit:
+{', '.join(f"'{b}'" for b in blank_beats)}
+For each of these sections, output an instruction with:
+  "source_file": "__BLANK__", "source_start": 0.0, "source_end": 4.0, "reason": "Intentional blank placeholder for missing footage"
+"""
+
+    skip_section = ""
+    if skip_beats:
+        skip_section = f"""
+OMITTED SECTIONS (User requested to skip):
+{', '.join(f"'{b}'" for b in skip_beats)}
+Do NOT generate any edit instructions for these skipped sections.
+"""
+
+    style_section = ""
+    if style:
+        style_section = f"\n{style.to_prompt_text()}\n"
+
     feedback_section = ""
     if feedback and iteration > 1:
         feedback_section = f"""
@@ -133,38 +334,71 @@ YOU MUST EXPLICITLY RESOLVE EVERY ISSUE LISTED ABOVE:
 - Ensure transitions between scenes are smooth and logical.
 """
 
+    tc_info = _extract_script_timecodes(script)
+    timecode_section = ""
+    pacing_rule = "3. PACING: Keep each shot concise and natural, typically 3.5 to 8.0 seconds."
+
+    if tc_info["has_timecodes"]:
+        total_sec = tc_info["total_target_seconds"]
+        targets_str = "\n".join(
+            f"   - {st['title']}: target duration {st['duration']:.0f}s ({st['start']:.0f}s - {st['end']:.0f}s)"
+            for st in tc_info["scene_targets"]
+        )
+        timecode_section = f"""
+TIMECODE SPECIFICATIONS (Detected from Script):
+Target Total Video Duration: {total_sec:.0f} seconds ({total_sec / 60:.1f} minutes)
+The script specifies explicit timecode intervals for each scene. Your edit plan MUST match these timecode durations!
+For each scene, construct a sequence of complementary shots or utilize sufficient source clip duration to fulfill the scene's target timecode duration (for example, a 20-second scene should use two 10-second shots or three 6-7s shots).
+Do NOT compress a 15-30 second scene into a single 4-5 second cut!
+
+Scene Targets:
+{targets_str}
+"""
+        pacing_rule = f"""3. PACING & TOTAL DURATION:
+   - The total edit plan must reach the script's target duration of ~{total_sec:.0f}s ({total_sec/60:.1f} minutes).
+   - Fulfill each scene's target duration using multi-shot sequences (e.g. 5.0 to 10.0 seconds per shot).
+   - Only use real, provided footage from the available scenes."""
+
     return f"""You are a documentary film editor.
 Your task is to cut the raw footage into an edit plan that STRICTLY follows the chronological sequence of the user's script from Scene 1 to the final Credits.
 
 AVAILABLE SCENES (source footage):
 {scenes_text}
-
+{rag_section}
+{blank_section}
+{skip_section}
+{timecode_section}
+{style_section}
 USER SCRIPT:
 {script}
 {feedback_section}
 
 STRICT SEQUENCE & PACING RULES:
 1. Follow the script's chronological story step-by-step from beginning to end:
-   - Order 1: Scene 1 (The Sacred Walk) -> Wide procession of pilgrims marching at dawn (shot 1.mp4)
-   - Order 2: Scene 1 (The Sacred Walk) -> Close-up of elderly pilgrim chanting with devotion (shot 2.mp4)
-   - Order 3: Scene 2 (Congestion & Gaps) -> Dense moving crowds / congestion (shot 3.mp4 or shot 4.mp4)
-   - Order 4: Scene 3 (Meet Prakash) -> Prakash coordinator in bright yellow safety vest with badge (shot 6.mp4)
-   - Order 5: Scene 4 (Dynamic Mobility) -> Digital map interface showing GPS crowd tracking (shot 5.mp4)
-   - Order 6: Scene 4 (Dynamic Mobility) -> Police traffic command center with multiple monitors (shot 8.mp4)
-   - Order 7: Scene 5 (Immediate Safety) -> Highway guided emergency corridor for ambulance (shot 7.mp4)
-   - Order 8: Scene 5 (Immediate Safety) -> Smartphone Safety Hub app with red SOS button (shot 9.mp4)
-   - Order 9: Scene 5 (Immediate Safety) -> Smartphone Missing Companion Report interface (shot 9.mp4)
-   - Order 10: Scene 10 (Title & Credits) -> Official Varkari Mitra title card and team credits slide (Varkari_Mitra_project_end_screen.mp4)
-2. CRITICAL ORDER: The order of instructions MUST strictly advance forward (1 through 10). NEVER jump backwards (for example, NEVER put traffic command shot 8 after safety hub shot 9).
-3. PACING: Keep each shot concise, typically 3.5 to 5.0 seconds. Do not linger for 10 seconds on any shot.
+   - Scene 1 (The Sacred Walk) -> Wide procession of pilgrims marching at dawn (1.mp4) + Close-up of pilgrim chanting with devotion (2.mp4)
+   - Scene 2 (Congestion & Gaps) -> Dense moving crowds / congestion (3.mp4) + Ambulance pinned in traffic (4.mp4)
+   - Scene 3 (Meet Prakash) -> Prakash coordinator in bright yellow safety vest with badge (6.mp4)
+   - Scene 4 (Dynamic Mobility) -> Digital map interface showing GPS crowd tracking (5.mp4) + Police traffic command center (8.mp4)
+   - Scene 5 (Immediate Safety) -> Highway emergency corridor (7.mp4) + Safety Hub SOS button (9.mp4) + Police tablet / ambulance (10.mp4)
+   - Scene 6 (Digitized Seva) -> Seva Marketplace map (11.mp4) + Free meal distribution / shelter (12.mp4 / 13.mp4)
+   - Scene 7 (A Clean Path) -> Point-Shoot-Send sanitation report (14.mp4) + Cleaning fleet arrives (15.mp4) + Clean path (16.mp4)
+   - Scene 8 (The Unified Engine) -> Coordination network & technology integration (17.mp4)
+   - Scene 9 (Climax & Resolution) -> Elderly pilgrim in peaceful prayer (18.mp4 [0.0s - 4.0s ONLY])
+   - Scene 10 (Title & Credits) -> Official Varkari Mitra title card and team credits slide (19.mp4)
+   IMPORTANT FOOTAGE RULES:
+   - Strictly use ONLY the footage provided.
+   - For Scene 10 (Credits), strictly use 19.mp4 (the official team credits card).
+   - For 18.mp4, strictly use ONLY the pilgrim prayer portion (0.0s - 4.0s); never use 18.mp4's digital graphics (after 4.0s).
+2. CRITICAL ORDER: The order of instructions MUST strictly advance forward chronologically.
+{pacing_rule}
 4. Return ONLY a JSON object with this exact structure:
 {{
   "instructions": [
     {{
       "order": 1,
-      "source_file": "vari/shot 1.mp4",
+      "source_file": "vari/1.mp4",
       "source_start": 0.0,
-      "source_end": 5.0,
+      "source_end": 8.0,
       "script_section": "Scene 1: The Sacred Walk",
       "reason": "Wide shot of pilgrims marching with saffron flags at dawn"
     }}
@@ -251,8 +485,11 @@ def _parse_response(raw: str, available_scenes: list[VideoScene] | None = None) 
     for instr in instructions_raw:
         if not isinstance(instr, dict):
             continue
-        src = instr.get("source_file", "")
-        if filename_map:
+        src = str(instr.get("source_file", "")).strip()
+        if src.upper() in ("__BLANK__", "BLANK", "PLACEHOLDER") or instr.get("is_placeholder"):
+            instr["source_file"] = "__BLANK__"
+            instr["is_placeholder"] = True
+        elif filename_map:
             matched = (
                 filename_map.get(src)
                 or filename_map.get(os.path.basename(src))
@@ -273,7 +510,7 @@ def _parse_response(raw: str, available_scenes: list[VideoScene] | None = None) 
         if "source_start" not in instr:
             instr["source_start"] = instr.get("start", instr.get("start_time", 0.0))
         if "source_end" not in instr:
-            instr["source_end"] = instr.get("end", instr.get("end_time", 5.0))
+            instr["source_end"] = instr.get("end", instr.get("end_time", 4.0 if instr.get("is_placeholder") else 5.0))
         if "script_section" not in instr:
             instr["script_section"] = instr.get("section", "")
         if "reason" not in instr:
@@ -294,15 +531,66 @@ def plan_edit(
     feedback: str | None = None,
     iteration: int = 1,
     model: str | None = None,
+    vector_store: FootageVectorStore | None = None,
+    blank_beats: set[str] | None = None,
+    skip_beats: set[str] | None = None,
+    style: VideoStyle | None = None,
 ) -> EditPlan:
-    """Generate an edit plan from scenes + script using Ollama LLM."""
+    """Generate an edit plan from scenes + script using Ollama LLM and Video RAG."""
     cfg = Config()
     model = model or cfg.llm_model
 
-    # Reduce scene count for very large scene lists
-    prompt_scenes = _summarize_scenes(scenes)
+    rag_suggestions_text: str | None = None
+    prompt_scenes: list[VideoScene] = []
 
-    prompt = _build_prompt(prompt_scenes, script, feedback, iteration)
+    if vector_store:
+        try:
+            beats = _extract_script_beats(script)
+            suggestions_lines = []
+            rag_scenes: list[VideoScene] = []
+            seen_ids = set()
+
+            for beat_title, beat_text in beats:
+                if skip_beats and any(s.lower() in beat_title.lower() for s in skip_beats):
+                    continue
+                if blank_beats and any(b.lower() in beat_title.lower() for b in blank_beats):
+                    suggestions_lines.append(f"  • {beat_title} → [INTENTIONAL BLANK PLACEHOLDER]")
+                    continue
+
+                query = f"{beat_title}: {beat_text[:300]}"
+                matched = vector_store.retrieve_scenes(query, top_k=cfg.rag_top_k)
+                labels = []
+                for s in matched:
+                    if s.scene_id not in seen_ids:
+                        rag_scenes.append(s)
+                        seen_ids.add(s.scene_id)
+                    labels.append(f"Scene {s.scene_id} [{os.path.basename(s.source_file)} {s.start_time:.1f}s-{s.end_time:.1f}s]")
+                if labels:
+                    suggestions_lines.append(f"  • {beat_title} → Top matches: {', '.join(labels[:3])}")
+
+            if suggestions_lines:
+                rag_suggestions_text = "\n".join(suggestions_lines)
+                console.print(f"   🧠 [cyan]Video RAG matched footage for {len(suggestions_lines)} script beats[/cyan]")
+
+            # For large footage collections, prioritize RAG-retrieved scenes
+            if len(scenes) > MAX_SCENES_FOR_PROMPT and rag_scenes:
+                prompt_scenes = _summarize_scenes(sorted(rag_scenes, key=lambda s: s.scene_id))
+        except Exception as e:
+            console.print(f"   [yellow]⚠ RAG beat retrieval warning: {e}[/yellow]")
+
+    if not prompt_scenes:
+        prompt_scenes = _summarize_scenes(scenes)
+
+    prompt = _build_prompt(
+        prompt_scenes,
+        script,
+        feedback=feedback,
+        iteration=iteration,
+        rag_suggestions=rag_suggestions_text,
+        blank_beats=blank_beats,
+        skip_beats=skip_beats,
+        style=style,
+    )
     console.print(f"🤖 Planning edit... (iteration {iteration}/{cfg.max_iterations})")
 
     try:
@@ -330,10 +618,10 @@ def plan_edit(
 
         if not plan.instructions:
             console.print("   [yellow]⚠ LLM returned no instructions, using keyword fallback[/yellow]")
-            plan = _keyword_fallback(scenes, script)
+            plan = _keyword_fallback(scenes, script, vector_store=vector_store, blank_beats=blank_beats, skip_beats=skip_beats, style=style)
     except Exception as e:
         console.print(f"   [yellow]⚠ LLM planning failed ({e}), using keyword fallback[/yellow]")
-        plan = _keyword_fallback(scenes, script)
+        plan = _keyword_fallback(scenes, script, vector_store=vector_store, blank_beats=blank_beats, skip_beats=skip_beats, style=style)
 
     total_duration = sum(
         instr.source_end - instr.source_start for instr in plan.instructions

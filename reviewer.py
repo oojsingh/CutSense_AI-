@@ -10,7 +10,7 @@ from rich.console import Console
 
 from config import Config
 from frame_extractor import extract_frames, cleanup_frames
-from models import FrameDescription, ReviewIssue, ReviewResult
+from models import FrameDescription, ReviewIssue, ReviewResult, VideoStyle
 from visual_analyzer import analyze_frames, format_timestamp
 
 console = Console()
@@ -71,13 +71,34 @@ def _build_prompt(
     script: str,
     timeline_text: str,
     iteration: int,
+    blank_beats: set[str] | None = None,
+    style: VideoStyle | None = None,
 ) -> str:
+    blank_note = ""
+    if blank_beats:
+        blank_note = f"""
+NOTE ON INTENTIONAL BLANK PLACEHOLDERS:
+The user explicitly chose to leave the following script sections as BLANK SCREEN PLACEHOLDERS because raw footage is not available:
+{', '.join(f"'{b}'" for b in blank_beats)}
+Do NOT penalize these intentional placeholders as critical missing_coverage errors; treat them as intentional compliant placeholders.
+"""
+
+    style_note = ""
+    if style:
+        style_note = f"""
+REFERENCE STYLE GUIDELINES:
+Target Editing Rhythm: {style.editing_rhythm.value if style.editing_rhythm else 'Standard'}
+Target Summary: {style.summary}
+Evaluate pacing with respect to these target style guidelines.
+"""
+
     return f"""You are a professional film supervisor and script compliance auditor.
 Your job is to strictly evaluate whether the rendered video adheres to the provided script in both chronological narrative sequence and content coverage.
 
 ORIGINAL SCRIPT:
 {script}
-
+{blank_note}
+{style_note}
 RENDERED VIDEO TIMELINE (shot-by-shot from the rendered output):
 {timeline_text}
 
@@ -88,6 +109,7 @@ EVALUATION RUBRIC & DEDUCTIONS:
 2. SCRIPT COVERAGE (Weight: 35 points)
    - Every major scene/chapter described in the script MUST be represented in the video.
    - For every missing scene (e.g., missing Prakash volunteer, missing digital GPS/command center, missing safety hub SOS, or missing title card), deduct 20-30 points and file an issue with issue_type: "missing_coverage", severity: "critical".
+   - EXCEPTION: Sections flagged as intentional blank placeholders above are compliant and should not be marked critical.
 3. VISUAL MATCH & ACCURACY (Weight: 20 points)
    - The visual content must faithfully depict what is described in the script for that scene.
    - If footage is mismatched or irrelevant, deduct 15-20 points and file an issue with issue_type: "wrong_clip", severity: "critical" or "major".
@@ -118,7 +140,11 @@ Return ONLY a valid JSON object matching this schema (do not include markdown ti
 }}"""
 
 
-def _parse_response(raw: str, iteration: int = 1) -> ReviewResult:
+def _parse_response(
+    raw: str,
+    iteration: int = 1,
+    blank_beats: set[str] | None = None,
+) -> ReviewResult:
     raw = raw.strip()
     # Strip reasoning tags if emitted
     raw = re.sub(r"<think>[\s\S]*?</think>", "", raw, flags=re.IGNORECASE).strip()
@@ -166,6 +192,14 @@ def _parse_response(raw: str, iteration: int = 1) -> ReviewResult:
         except Exception:
             pass
 
+    # Downgrade issues for sections that were intentionally left blank
+    if blank_beats:
+        for i in issues:
+            if any(b.lower() in (i.affected_script_section or "").lower() for b in blank_beats):
+                if i.severity == "critical":
+                    i.severity = "minor"
+                    i.description = f"[Intentional blank placeholder] {i.description}"
+
     score = int(data.get("score", 50))
     passed = bool(data.get("passed", False))
     summary = str(data.get("feedback_summary", ""))
@@ -204,6 +238,8 @@ def review_video(
     iteration: int,
     model: str | None = None,
     fps: int | None = None,
+    blank_beats: set[str] | None = None,
+    style: VideoStyle | None = None,
 ) -> ReviewResult:
     """Review rendered video against script using Ollama vision + LLM."""
     cfg = Config()
@@ -211,13 +247,30 @@ def review_video(
 
     console.print(f"🔍 Reviewing... (iteration {iteration})")
 
-    # Extract frames from rendered video (1fps is sufficient for script review)
-    frames = extract_frames(rendered_video, fps=fps or 1)
+    # For longer videos (> 60s), sampling at 0.33-0.5 fps provides comprehensive coverage
+    # while keeping Ollama vision review fast and responsive.
+    if fps is None:
+        try:
+            from frame_extractor import _get_duration
+            dur = _get_duration(rendered_video)
+            if dur > 120:
+                review_fps = 0.33
+            elif dur > 60:
+                review_fps = 0.5
+            else:
+                review_fps = 1.0
+        except Exception:
+            review_fps = 1.0
+    else:
+        review_fps = fps
+
+    # Extract frames from rendered video
+    frames = extract_frames(rendered_video, fps=review_fps)
     frame_descs = analyze_frames(frames, model=model)
     cleanup_frames()
 
     timeline_text = _format_rendered_timeline(frame_descs)
-    prompt = _build_prompt(script, timeline_text, iteration)
+    prompt = _build_prompt(script, timeline_text, iteration, blank_beats=blank_beats, style=style)
 
     resp = requests.post(
         f"{cfg.ollama_url}/api/generate",
@@ -239,7 +292,7 @@ def review_video(
         raise RuntimeError(f"Ollama review request failed: {resp.text[:300]}")
 
     raw = resp.json().get("response", "")
-    result = _parse_response(raw, iteration=iteration)
+    result = _parse_response(raw, iteration=iteration, blank_beats=blank_beats)
 
     console.print(f"   Score: {result.score}/100")
     if result.issues:

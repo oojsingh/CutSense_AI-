@@ -33,7 +33,7 @@ def _get_ffprobe() -> str:
 
 def extract_frames(
     video_path: str,
-    fps: int | None = None,
+    fps: float | int | None = None,
     out_dir: str | None = None,
 ) -> list[tuple[float, str]]:
     """Extract frames at the given FPS. Returns list of (timestamp, frame_path)."""

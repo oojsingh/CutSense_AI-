@@ -53,6 +53,18 @@ class Config:
     frames_dir: str = field(
         default_factory=lambda: tempfile.gettempdir()
     )
+    embedding_model: str = field(
+        default_factory=lambda: os.environ.get("EDI_EMBEDDING_MODEL", "nomic-embed-text:latest")
+    )
+    use_rag: bool = field(
+        default_factory=lambda: os.environ.get("EDI_USE_RAG", "1").lower() in ("1", "true", "yes")
+    )
+    rag_top_k: int = field(
+        default_factory=lambda: int(os.environ.get("EDI_RAG_TOP_K", "5"))
+    )
+    rag_distance_threshold: float = field(
+        default_factory=lambda: float(os.environ.get("EDI_RAG_DISTANCE_THRESHOLD", "0.40"))
+    )
 
 
 def find_ffmpeg() -> str | None:

@@ -103,7 +103,34 @@ python main.py ./vari script.txt -o output.mp4 --verbose
 python visual_analyzer.py path/to/clip.mp4 --output clip_descriptions.txt --fps 1
 ```
 
-### 3. Dry Run (Analyze & Plan without Rendering)
+### 3. Analyze Video Editing & Storytelling Style
+
+Reverse-engineer a video's cut rhythm (ASL), camera craft, and narrative storytelling:
+
+```bash
+# Analyze a reference video and generate a markdown dossier + JSON profile
+python style_analyzer.py reference.mp4 --report style_dossier.md --output style.json
+
+# Style Transfer: Edit footage conditioned on a reference video's rhythm & storytelling
+python main.py ./vari script.txt --style-video reference.mp4
+
+# Or edit using a saved style profile
+python main.py ./vari script.txt --style-profile style.json
+```
+
+### 4. Mix Background Music & Audio Tracks into the Final Video
+
+Add background music and layered voiceover or sound effects:
+
+```bash
+# Add background music at 20% volume with automatic loop & fade-in/fade-out
+python main.py ./vari script.txt --music soundtrack.mp3 --music-volume 0.20
+
+# Add background music + layered custom voiceover
+python main.py ./vari script.txt --music bgm.mp3 --music-volume 0.15 --audio narration.wav:voiceover:1.0
+```
+
+### 5. Dry Run (Analyze & Plan without Rendering)
 
 ```bash
 python main.py ./vari script.txt --dry-run
@@ -118,6 +145,8 @@ python main.py ./vari script.txt --dry-run
 | `video_paths` | Path(s) to video files or a folder of videos | Required |
 | `script` | Free-form script text or path to a `.txt` file | Required |
 | `--output, -o` | Output video filename | `output.mp4` |
+| `--style-video` | Reference video to analyze & mirror its editing and storytelling style | `None` |
+| `--style-profile` | Pre-computed JSON style profile to mirror | `None` |
 | `--descriptions-file` | Path to consolidated timestamped descriptions | `video_descriptions.txt` |
 | `--no-descriptions-file` | Disable consolidated descriptions output | `False` |
 | `--vision-model` | Ollama vision model name | `qwen2.5vl` |
@@ -131,6 +160,12 @@ python main.py ./vari script.txt --dry-run
 | `--no-loop` | Render once without entering review loop | `False` |
 | `--dry-run` | Analyze footage and plan only, skip rendering | `False` |
 | `--verbose, -v` | Detailed progress and timestamps output | `False` |
+| `--music` | Background music file (.mp3/.wav/.aac) to mix into the final video | `None` |
+| `--music-volume` | Background music volume (0.0 silent to 1.0 full) | `0.15` |
+| `--music-fade-in` | Background music fade-in duration in seconds | `2.0` |
+| `--music-fade-out` | Background music fade-out duration in seconds | `3.0` |
+| `--music-loop` | Loop background music to fill the full video duration | `True` |
+| `--audio` | Additional audio track(s) formatted as `PATH:TYPE:VOLUME` | `[]` |
 
 ---
 
@@ -139,15 +174,21 @@ python main.py ./vari script.txt --dry-run
 ```
 CutSense_AI-/
 ├── main.py                  # CLI entry point and closed-loop orchestrator
+├── style_analyzer.py        # Video editing & storytelling style analyzer
 ├── frame_extractor.py       # FFmpeg keyframe extraction
 ├── transcriber.py           # faster-whisper speech-to-text with VAD
 ├── visual_analyzer.py       # Ollama vision analysis & timestamped description logger
 ├── scene_builder.py         # Sub-scene segmentation & keyword filtering
-├── ai_planner.py            # AI Edit Decision List (EDL) planner
+├── ai_planner.py            # AI Edit Decision List (EDL) planner (supports style conditioning)
+├── vector_store.py          # Video RAG semantic search across footage scenes
 ├── video_editor.py          # MoviePy rendering with crossfades
 ├── reviewer.py              # Script compliance auditor & scoring engine
-├── models.py                # Pydantic data schemas
+├── models.py                # Pydantic data schemas (including VideoStyle & StyleDimension)
 ├── config.py                # System paths and configuration
+├── test_style_analyzer.py   # Unit tests for style analyzer
+├── test_video_rag.py        # Unit tests for Video RAG
+├── test_reviewer_safeguards.py # Unit tests for reviewer scoring safeguards
+├── test_descriptions.py    # Unit tests for timestamped descriptions
 ├── requirements.txt         # Dependencies
 ├── script.txt               # Sample multi-scene script
 ├── vari/                    # Sample raw footage and descriptions

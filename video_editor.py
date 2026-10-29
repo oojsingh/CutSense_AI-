@@ -9,9 +9,109 @@ from rich.console import Console
 from rich.progress import Progress
 
 from config import Config
-from models import EditPlan
+from models import AudioTrack, EditPlan
 
 console = Console()
+
+AUDIO_EXTENSIONS = {".mp3", ".wav", ".aac", ".ogg", ".flac", ".m4a", ".opus"}
+
+
+def _mix_audio_tracks(
+    base_clip,
+    audio_tracks: list[AudioTrack],
+    video_duration: float,
+) :
+    """Mix one or more audio tracks into the base video clip.
+
+    Supports:
+    - Background music (loop-to-fill, volume, fade in/out)
+    - Voiceover / SFX layered on top of original audio
+    - Optional ducking of background tracks during periods of original dialogue
+    """
+    try:
+        from moviepy import AudioFileClip, CompositeAudioClip
+        import numpy as np
+    except ImportError as e:
+        console.print(f"   [yellow]⚠ Audio mixing unavailable: {e}[/yellow]")
+        return base_clip
+
+    mixed_audios = []
+    original_audio = base_clip.audio  # Preserve original clip audio
+
+    if original_audio is not None:
+        mixed_audios.append(original_audio)
+
+    for track in audio_tracks:
+        if not os.path.isfile(track.path):
+            console.print(f"   [yellow]⚠ Audio track not found, skipping: {track.path}[/yellow]")
+            continue
+
+        ext = os.path.splitext(track.path)[1].lower()
+        if ext not in AUDIO_EXTENSIONS:
+            console.print(f"   [yellow]⚠ Unsupported audio format '{ext}', skipping: {track.path}[/yellow]")
+            continue
+
+        console.print(f"   🎵 Mixing [{track.track_type}] {os.path.basename(track.path)} "
+                      f"(vol={track.volume:.2f}, offset={track.start_offset:.1f}s, "
+                      f"fade_in={track.fade_in:.1f}s, fade_out={track.fade_out:.1f}s"
+                      f"{', loop' if track.loop else ''})")
+
+        try:
+            audio_clip = AudioFileClip(track.path)
+            audio_duration = audio_clip.duration
+            remaining_budget = video_duration - track.start_offset
+
+            if remaining_budget <= 0:
+                console.print(f"   [yellow]⚠ Audio start_offset {track.start_offset:.1f}s >= video duration {video_duration:.1f}s, skipping.[/yellow]")
+                audio_clip.close()
+                continue
+
+            if track.loop and audio_duration < remaining_budget:
+                # Loop the audio clip to fill remaining timeline
+                repeats = int(math.ceil(remaining_budget / audio_duration))
+                try:
+                    from moviepy import concatenate_audioclips
+                    audio_clip = concatenate_audioclips([audio_clip] * repeats)
+                except Exception:
+                    # Fallback: use audio_loop if available
+                    audio_clip = audio_clip.audio_loop(duration=remaining_budget)
+
+            # Trim to fit within remaining video budget
+            if audio_clip.duration > remaining_budget:
+                audio_clip = audio_clip.subclipped(0, remaining_budget)
+
+            # Apply volume
+            vol = max(0.0, float(track.volume))
+            if vol != 1.0:
+                audio_clip = audio_clip.with_volume_scaled(vol)
+
+            # Apply fade in
+            if track.fade_in > 0:
+                fi = min(track.fade_in, audio_clip.duration * 0.5)
+                audio_clip = audio_clip.audio_fadein(fi)
+
+            # Apply fade out (fade to end of track)
+            if track.fade_out > 0:
+                fo = min(track.fade_out, audio_clip.duration * 0.5)
+                audio_clip = audio_clip.audio_fadeout(fo)
+
+            # Apply timeline offset
+            if track.start_offset > 0:
+                audio_clip = audio_clip.with_start(track.start_offset)
+
+            mixed_audios.append(audio_clip)
+
+        except Exception as e:
+            console.print(f"   [yellow]⚠ Failed to process audio track '{track.path}': {e}[/yellow]")
+
+    if not mixed_audios:
+        return base_clip
+
+    if len(mixed_audios) == 1:
+        return base_clip.with_audio(mixed_audios[0])
+
+    composite = CompositeAudioClip(mixed_audios)
+    return base_clip.with_audio(composite)
 
 
 def render_video(
@@ -19,13 +119,18 @@ def render_video(
     plan: EditPlan,
     output_path: str,
     crossfade: float | None = None,
+    audio_tracks: list[AudioTrack] | None = None,
 ) -> str:
     """Render the edited video from source + edit plan.
 
     source_videos can be a single path or a list of paths (multi-clip).
     Each instruction may reference a different source file via source_file.
+
+    audio_tracks: Optional list of AudioTrack objects to mix into the final video.
+    These are merged with any audio_tracks defined in the EditPlan itself.
     """
-    from moviepy import VideoFileClip, concatenate_videoclips
+    import math
+    from moviepy import VideoFileClip, concatenate_videoclips, ColorClip
 
     cfg = Config()
     crossfade = crossfade if crossfade is not None else cfg.crossfade
@@ -79,6 +184,31 @@ def render_video(
     clip_cache: dict[str, VideoFileClip] = {}
 
     for instr in plan.instructions:
+        # Check if instruction is an intentional blank placeholder
+        is_blank = (
+            getattr(instr, "is_placeholder", False)
+            or (instr.source_file or "").upper() in ("__BLANK__", "BLANK", "PLACEHOLDER")
+        )
+        if is_blank:
+            blank_dur = max(1.0, float(instr.source_end) - float(instr.source_start))
+            # Match resolution of loaded footage, or default to 1920x1080
+            res = (1920, 1080)
+            if clip_cache:
+                first_clip = next(iter(clip_cache.values()))
+                if hasattr(first_clip, "size") and first_clip.size:
+                    res = first_clip.size
+            elif sources and os.path.isfile(sources[0]):
+                try:
+                    probe_clip = VideoFileClip(sources[0])
+                    res = probe_clip.size
+                    clip_cache[sources[0]] = probe_clip
+                except Exception:
+                    pass
+            console.print(f"   ⬛ [dim]Inserting {blank_dur:.1f}s blank placeholder for '{instr.script_section}'[/dim]")
+            blank_clip = ColorClip(size=res, color=(0, 0, 0), duration=blank_dur)
+            clips.append(blank_clip)
+            continue
+
         src_path = _resolve_source_file(instr.source_file, sources)
 
         if src_path not in clip_cache:
@@ -100,6 +230,16 @@ def render_video(
 
     final = concatenate_videoclips(clips, method="compose")
     total = final.duration
+
+    # --- Audio Track Mixing ---
+    # Merge tracks passed directly + those embedded in the EditPlan
+    all_audio_tracks: list[AudioTrack] = list(audio_tracks or [])
+    if plan.audio_tracks:
+        all_audio_tracks.extend(plan.audio_tracks)
+
+    if all_audio_tracks:
+        console.print(f"\n🎵 Mixing {len(all_audio_tracks)} audio track(s) into final video...")
+        final = _mix_audio_tracks(final, all_audio_tracks, total)
 
     with Progress(console=console) as progress:
         task = progress.add_task("Rendering", total=100)

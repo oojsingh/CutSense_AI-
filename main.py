@@ -17,13 +17,14 @@ from rich.console import Console
 
 from config import check_dependencies, Config
 from frame_extractor import extract_frames, cleanup_frames
-from models import FrameDescription, VideoScene
+from models import AudioTrack, FrameDescription, VideoScene, VideoStyle
 from transcriber import transcribe
 from visual_analyzer import analyze_frames, format_timestamp
 from scene_builder import build_scenes, format_scenes_text
 from ai_planner import plan_edit
-from video_editor import render_video
+from video_editor import render_video, AUDIO_EXTENSIONS
 from reviewer import review_video
+from style_analyzer import analyze_video_style
 
 console = Console()
 
@@ -169,9 +170,16 @@ def run_pipeline(
     no_loop: bool = False,
     dry_run: bool = False,
     verbose: bool = False,
+    use_rag: bool | None = None,
+    on_missing: str = "ask",
+    style_video: str | None = None,
+    style_profile: str | None = None,
+    audio_tracks: list[AudioTrack] | None = None,
 ) -> int:
     """Run the full edi pipeline. Returns exit code."""
     cfg = Config()
+    if use_rag is not None:
+        cfg.use_rag = use_rag
     if vision_model:
         cfg.vision_model = vision_model
     if llm_model:
@@ -318,6 +326,117 @@ def run_pipeline(
         console.print("\n[bold]✅ Dry run complete. No render.[/bold]")
         return 0
 
+    # Step 3.5: Video RAG Indexing
+    vector_store = None
+    if cfg.use_rag:
+        try:
+            from vector_store import FootageVectorStore
+            console.print("\n[bold cyan]🧠 Video RAG Enabled: Indexing footage scenes into Vector Store...[/bold cyan]")
+            vector_store = FootageVectorStore()
+            vector_store.index_scenes(all_scenes)
+        except Exception as e:
+            console.print(f"   [yellow]⚠ Video RAG indexing warning ({e}), proceeding without RAG index[/yellow]")
+            vector_store = None
+
+    # Step 3.6: Early Script Coverage Check & Missing Footage Resolution
+    blank_beats: set[str] = set()
+    skip_beats: set[str] = set()
+
+    if vector_store:
+        try:
+            from ai_planner import _extract_script_beats
+            beats = _extract_script_beats(script_text)
+            coverage = vector_store.audit_coverage(beats, distance_threshold=0.50)
+            missing = [c for c in coverage if not c["has_match"]]
+
+            if missing:
+                console.print(f"\n[bold yellow]⚠️  EARLY COVERAGE CHECK: {len(missing)} script scene(s) have no matching raw footage![/bold yellow]")
+                for item in missing:
+                    dist_str = f"distance {item['distance']:.2f} > 0.50" if item["best_match"] else "no footage in library"
+                    console.print(f"   • [bold red]{item['beat_title']}[/bold red] ({dist_str})")
+
+                mode = on_missing
+                if mode == "ask":
+                    if sys.stdin and hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
+                        console.print("\n[bold cyan]How would you like to handle these missing scenes?[/bold cyan]")
+                        console.print("  [1] Leave missing sections as BLANK black-screen placeholders (Recommended)")
+                        console.print("  [2] Provide path to additional footage file(s)")
+                        console.print("  [3] Skip/omit missing scenes from the final video")
+                        console.print("  [4] Use closest available footage anyway")
+                        try:
+                            choice = input("Enter choice [1/2/3/4] (default 1): ").strip()
+                        except (EOFError, KeyboardInterrupt):
+                            choice = "1"
+
+                        if choice == "2":
+                            try:
+                                add_input = input("Enter path to additional video file(s) or directory: ").strip()
+                                if add_input:
+                                    extra_paths = expand_video_inputs(add_input.split())
+                                    if extra_paths:
+                                        video_paths.extend(extra_paths)
+                                        console.print(f"   Ingesting {len(extra_paths)} additional clip(s)...")
+                                        # Process additional clips
+                                        for extra_path in extra_paths:
+                                            ex_name = os.path.basename(extra_path)
+                                            ex_frames = extract_frames(extra_path, fps=cfg.fps)
+                                            ex_trans = transcribe(extra_path, model_size=cfg.whisper_model, language=cfg.language)
+                                            ex_descs = analyze_frames(ex_frames, model=cfg.vision_model, video_name=ex_name)
+                                            cleanup_frames()
+                                            ex_scenes = build_scenes(ex_descs, ex_trans, source_file=extra_path)
+                                            for es in ex_scenes:
+                                                es.scene_id = scene_id_counter
+                                                scene_id_counter += 1
+                                            all_scenes.extend(ex_scenes)
+                                        vector_store.index_scenes(all_scenes)
+                                        console.print(f"   ✨ Added and indexed {len(extra_paths)} new clips!")
+                            except Exception as ex_err:
+                                console.print(f"   [yellow]⚠ Ingestion error: {ex_err}, defaulting to blank[/yellow]")
+                                mode = "blank"
+                        elif choice == "3":
+                            mode = "skip"
+                        elif choice == "4":
+                            mode = "closest"
+                        else:
+                            mode = "blank"
+                    else:
+                        mode = "blank"
+
+                if mode == "blank":
+                    console.print("   ⬛ [bold]Leaving unmatched scene(s) as blank black-screen placeholders in timeline[/bold]")
+                    blank_beats = {m["beat_title"] for m in missing}
+                elif mode == "skip":
+                    console.print("   ⏭️ [bold]Omitting unmatched scene(s) from the edit plan[/bold]")
+                    skip_beats = {m["beat_title"] for m in missing}
+                elif mode == "closest":
+                    console.print("   ℹ️ [bold]Using closest available footage for all sections[/bold]")
+        except Exception as e:
+            console.print(f"   [yellow]⚠ Early coverage check warning: {e}[/yellow]")
+
+    # Step 3.7: Reference Style Profile Resolution (Editing Rhythm & Storytelling Conditioning)
+    active_style: VideoStyle | None = None
+    if style_profile and os.path.isfile(style_profile):
+        try:
+            active_style = VideoStyle.load_json(style_profile)
+            console.print(f"\n[bold magenta]🎨 Loaded Reference Style Profile from: {style_profile}[/bold magenta]")
+        except Exception as e:
+            console.print(f"   [yellow]⚠ Failed to load style profile ({e}), proceeding without style conditioning[/yellow]")
+    elif style_video and os.path.isfile(style_video):
+        try:
+            console.print(f"\n[bold magenta]🎨 Analyzing Reference Video Style from: {style_video}[/bold magenta]")
+            active_style = analyze_video_style(
+                video_path=style_video,
+                fps=cfg.fps,
+                vision_model=cfg.vision_model,
+                llm_model=cfg.llm_model,
+                whisper_model=cfg.whisper_model,
+                language=cfg.language,
+                no_cache=no_cache,
+                verbose=verbose,
+            )
+        except Exception as e:
+            console.print(f"   [yellow]⚠ Reference style analysis warning ({e}), proceeding without style conditioning[/yellow]")
+
     # Step 4-6: Closed loop
     feedback: str | None = None
     iteration = 0
@@ -325,16 +444,33 @@ def run_pipeline(
 
     while iteration < cfg.max_iterations:
         iteration += 1
-        plan = plan_edit(all_scenes, script_text, feedback=feedback, iteration=iteration, model=cfg.llm_model)
+        plan = plan_edit(
+            all_scenes,
+            script_text,
+            feedback=feedback,
+            iteration=iteration,
+            model=cfg.llm_model,
+            vector_store=vector_store,
+            blank_beats=blank_beats,
+            skip_beats=skip_beats,
+            style=active_style,
+        )
 
         output = output_path if iteration == 1 else f"output_iter{iteration}.mp4"
-        render_video(video_paths, plan, output, crossfade=cfg.crossfade)
+        render_video(video_paths, plan, output, crossfade=cfg.crossfade, audio_tracks=audio_tracks)
 
         if no_loop:
             console.print(f"\n[bold]🎬 Done! Saved to {output}[/bold]")
             return 0
 
-        result = review_video(output, script_text, iteration, model=cfg.vision_model)
+        result = review_video(
+            output,
+            script_text,
+            iteration,
+            model=cfg.vision_model,
+            blank_beats=blank_beats,
+            style=active_style,
+        )
         final_result = result
 
         if result.passed:
@@ -391,8 +527,79 @@ def main() -> None:
     parser.add_argument("--fps", type=int, default=None, help="Frame extraction rate (default: 1)")
     parser.add_argument("--no-cache", action="store_true", help="Force re-analyzing clips even if cached")
     parser.add_argument("--no-loop", action="store_true", help="Skip review loop, render once")
+    parser.add_argument(
+        "--rag",
+        dest="use_rag",
+        action="store_true",
+        default=True,
+        help="Enable Video RAG semantic search across footage scenes (default: enabled)",
+    )
+    parser.add_argument(
+        "--no-rag",
+        dest="use_rag",
+        action="store_false",
+        help="Disable Video RAG",
+    )
+    parser.add_argument(
+        "--on-missing",
+        choices=["ask", "blank", "skip", "closest"],
+        default="ask",
+        help="Action when script scenes lack matching raw footage: ask (prompt), blank (leave black screen), skip, closest (default: ask)",
+    )
+    parser.add_argument(
+        "--style-video",
+        default=None,
+        help="Path to a reference video to analyze and emulate its editing rhythm & storytelling style",
+    )
+    parser.add_argument(
+        "--style-profile",
+        default=None,
+        help="Path to an existing JSON style profile (from style_analyzer.py) to emulate",
+    )
     parser.add_argument("--dry-run", action="store_true", help="Analyze + plan only, no render")
     parser.add_argument("--verbose", "-v", action="store_true", help="Detailed output")
+    # Audio track arguments
+    parser.add_argument(
+        "--music",
+        dest="music_track",
+        default=None,
+        help="Path to background music file (.mp3/.wav/.aac) to mix into the final video",
+    )
+    parser.add_argument(
+        "--music-volume",
+        type=float,
+        default=0.15,
+        help="Background music volume (0.0 silent to 1.0 full, default: 0.15)",
+    )
+    parser.add_argument(
+        "--music-fade-in",
+        type=float,
+        default=2.0,
+        help="Background music fade-in duration in seconds (default: 2.0)",
+    )
+    parser.add_argument(
+        "--music-fade-out",
+        type=float,
+        default=3.0,
+        help="Background music fade-out duration in seconds (default: 3.0)",
+    )
+    parser.add_argument(
+        "--music-loop",
+        action="store_true",
+        default=True,
+        help="Loop background music to fill the full video duration (default: True)",
+    )
+    parser.add_argument(
+        "--audio",
+        dest="extra_audio",
+        nargs="*",
+        default=[],
+        metavar="PATH:TYPE:VOL",
+        help=(
+            "Additional audio track(s) in format PATH:TYPE:VOLUME e.g. "
+            "'voiceover.mp3:voiceover:1.0' or 'sfx.wav:sfx:0.5' (can repeat)"
+        ),
+    )
 
     args = parser.parse_args()
 
@@ -406,6 +613,39 @@ def main() -> None:
         sys.exit(1)
 
     descriptions_file = None if args.no_descriptions_file else args.descriptions_file
+
+    # Build audio track list from CLI args
+    from models import AudioTrack
+    cli_audio_tracks: list[AudioTrack] = []
+
+    if args.music_track:
+        if not os.path.isfile(args.music_track):
+            console.print(f"[red]❌ Music file not found: {args.music_track}[/red]")
+            sys.exit(1)
+        cli_audio_tracks.append(AudioTrack(
+            path=args.music_track,
+            track_type="background",
+            volume=args.music_volume,
+            fade_in=args.music_fade_in,
+            fade_out=args.music_fade_out,
+            loop=args.music_loop,
+        ))
+        console.print(f"🎵 Background music: {args.music_track} (vol={args.music_volume:.2f})")
+
+    for entry in (args.extra_audio or []):
+        parts = entry.split(":")
+        path = parts[0]
+        track_type = parts[1] if len(parts) > 1 else "voiceover"
+        vol = float(parts[2]) if len(parts) > 2 else 1.0
+        if not os.path.isfile(path):
+            console.print(f"[yellow]⚠ Audio track file not found, skipping: {path}[/yellow]")
+            continue
+        cli_audio_tracks.append(AudioTrack(
+            path=path,
+            track_type=track_type,
+            volume=vol,
+        ))
+        console.print(f"🎵 Extra audio [{track_type}]: {path} (vol={vol:.2f})")
 
     exit_code = run_pipeline(
         video_paths=video_paths,
@@ -423,6 +663,11 @@ def main() -> None:
         no_loop=args.no_loop,
         dry_run=args.dry_run,
         verbose=args.verbose,
+        use_rag=args.use_rag,
+        on_missing=args.on_missing,
+        style_video=args.style_video,
+        style_profile=args.style_profile,
+        audio_tracks=cli_audio_tracks or None,
     )
     sys.exit(exit_code)
 

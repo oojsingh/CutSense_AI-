@@ -23,6 +23,8 @@ vari/
 script.txt
 video_descriptions.txt
 *_descriptions.txt
+output_style*.json
+output_style*.md
 
 # OS and editor files
 .DS_Store
