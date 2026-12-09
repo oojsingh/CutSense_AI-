@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CutSense AI Studio — Intelligent Video Cutting Room</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+
+  <!-- =========================================================
+       2.0-SECOND FOREPLAY SPLASH INTRO
+       ========================================================= -->
+  <div id="intro-splash" aria-label="CutSense AI Intro">
+    <div class="splash-emblem">
+      <div class="splash-ring"></div>
+      <div class="splash-core">
+        <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#181715" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="6" cy="6" r="3" stroke="#D94E34"/>
+          <circle cx="6" cy="18" r="3" stroke="#2B59C3"/>
+          <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+          <line x1="14.47" y1="14.48" x2="20" y2="20"/>
+          <line x1="8.12" y1="8.12" x2="12" y2="12"/>
+        </svg>
+        <div class="razor-slash"></div>
+      </div>
+    </div>
+    <div class="splash-title">
+      CutSense <span class="ai-pill">AI STUDIO</span>
+    </div>
+    <div class="splash-sub">Multimodal Video RAG · Style DNA · Autonomous Timeline</div>
+    <div class="splash-loader-track">
+      <div class="splash-loader-fill"></div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       TOP STUDIO HEADER
+       ========================================================= -->
+  <header class="studio-topbar">
+    <div class="brand-cluster">
+      <button class="brand-logo-btn" id="btn-replay-logo" title="Replay 2s Intro">
+        <div class="brand-mark">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>
+            <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+            <line x1="14.47" y1="14.48" x2="20" y2="20"/>
+            <line x1="8.12" y1="8.12" x2="12" y2="12"/>
+          </svg>
+        </div>
+        <span class="brand-name">CutSense AI</span>
+      </button>
+
+      <div class="project-pill" id="header-health-pill" title="FFmpeg &amp; Ollama System Status">
+        <span class="status-dot" id="header-status-dot"></span>
+        <span id="header-project-name">Checking engine...</span>
+      </div>
+    </div>
+
+    <!-- Pipeline Navigation -->
+    <nav class="module-tabs" role="tablist">
+      <button class="tab-btn active" data-page="studio" type="button">
+        <span>Studio NLE</span>
+        <span class="tab-badge" id="badge-studio">Timeline</span>
+      </button>
+      <button class="tab-btn" data-page="ingest" type="button">
+        <span>Ingest &amp; RAG</span>
+        <span class="tab-badge" id="badge-ingest">0 Shots</span>
+      </button>
+      <button class="tab-btn" data-page="style" type="button">
+        <span>Style DNA</span>
+        <span class="tab-badge" id="badge-style">Analyzer</span>
+      </button>
+      <button class="tab-btn" data-page="planner" type="button">
+        <span>AI Planner &amp; QA</span>
+        <span class="tab-badge" id="badge-planner">EDL</span>
+      </button>
+    </nav>
+
+    <div class="topbar-actions">
+      <button class="btn btn-ghost" id="btn-refresh-all" type="button" title="Refresh workspace files &amp; health">
+        Refresh
+      </button>
+      <button class="btn btn-ghost" id="btn-replay-intro" type="button">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+        Replay Intro
+      </button>
+      <button class="btn btn-blend" id="btn-open-render-modal" type="button">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Render Master
+      </button>
+    </div>
+  </header>
+
+  <!-- =========================================================
+       MAIN MULTI-PAGE WORKSPACE
+       ========================================================= -->
+  <main class="workspace-container">
+
+    <!-- =======================================================
+         PAGE 1: STUDIO NLE (MAIN EDITING ROOM)
+         ======================================================= -->
+    <section id="page-studio" class="page-view studio-layout active">
+      <div class="studio-upper">
+        <!-- Left Media Bin -->
+        <aside class="panel-box left-bin">
+          <div class="panel-header">
+            <span class="panel-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D94E34" stroke-width="2.2"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
+              Indexed Media Bin
+            </span>
+            <span id="bin-clip-count" style="font-family:var(--font-mono);font-size:0.7rem;color:var(--ink-muted);">0 Items</span>
+          </div>
+          <div class="panel-scroll">
+            <label class="dropzone-mini" for="local-video-input">
+              <p>+ Import Raw Footage</p>
+              <span>Upload MP4 / MOV into workspace &amp; preview</span>
+              <input type="file" id="local-video-input" accept="video/*" multiple style="display:none" />
+            </label>
+
+            <div class="media-bin-list" id="media-bin-list">
+              <!-- Populated from /api/workspace/files -->
+            </div>
+          </div>
+        </aside>
+
+        <!-- Center Program Monitor -->
+        <div class="program-monitor-area">
+          <div class="monitor-top-controls">
+            <div class="aspect-switcher">
+              <button class="aspect-btn active" data-ratio="16:9" type="button">16:9 Wide</button>
+              <button class="aspect-btn" data-ratio="9:16" type="button">9:16 Reel</button>
+              <button class="aspect-btn" data-ratio="1:1" type="button">1:1 Square</button>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <select class="lut-select" id="monitor-source-select" title="Select output or clip to preview">
+                <option value="">Procedural Canvas Preview</option>
+              </select>
+              <button class="btn btn-ghost" id="btn-safe-zones" style="padding:4px 10px;font-size:0.74rem;" type="button">
+                Safe Guides
+              </button>
+              <select class="lut-select" id="lut-selector">
+                <option value="natural">LUT: Archival Natural</option>
+                <option value="terracotta">LUT: Kyoto Terracotta</option>
+                <option value="celadon">LUT: Celadon Jade Film</option>
+                <option value="cobalt">LUT: Midnight Cobalt</option>
+              </select>
+              <a id="download-active-video" class="btn btn-ghost" style="padding:4px 10px;font-size:0.74rem;display:none;" href="#" download>
+                Download MP4
+              </a>
+            </div>
+          </div>
+
+          <div class="monitor-stage">
+            <div class="video-canvas-frame" id="video-frame-box">
+              <canvas id="preview-canvas" width="960" height="540"></canvas>
+              <video id="uploaded-video-el" playsinline controls></video>
+              <div class="safe-zone-overlay" id="safe-zone-box"></div>
+              <div class="caption-overlay-box" id="dynamic-caption-box">
+                Select a rendered video above or build an EditPlan in <span class="highlight-word">AI Planner &amp; QA</span>.
+              </div>
+            </div>
+          </div>
+
+          <!-- Transport Controls -->
+          <div class="transport-bar">
+            <div class="timecode-display" id="timecode-readout">00:00:00:00</div>
+
+            <div class="transport-controls">
+              <button class="t-btn" id="btn-seek-start" title="Jump to Start" type="button">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+              </button>
+              <button class="t-btn" id="btn-step-back" title="Step Back 1s" type="button">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <button class="t-btn play-main" id="play-pause-btn" title="Play / Pause (Space)" type="button">
+                <svg id="play-icon-svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              </button>
+              <button class="t-btn" id="btn-step-fwd" title="Step Forward 1s" type="button">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+            </div>
+
+            <div id="monitor-telemetry-label" style="font-family:var(--font-mono);font-size:0.74rem;color:var(--ink-secondary);">
+              30.00 FPS · H.264 MP4
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Clip Inspector & Quick Script Launch -->
+        <aside class="panel-box right-inspector">
+          <div class="panel-header">
+            <span class="panel-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2B59C3" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              Clip &amp; Scene Inspector
+            </span>
+          </div>
+          <div class="panel-scroll" id="inspector-panel-content">
+            <div class="inspector-group">
+              <div class="inspector-label"><span>Selected Segment</span><span id="insp-track-tag" style="color:var(--vermilion);">V1</span></div>
+              <input type="text" class="inspector-input" id="insp-clip-name" value="Select a timeline segment" />
+              <div id="insp-source-range" style="font-family:var(--font-mono);font-size:0.7rem;color:var(--ink-muted);margin-top:5px;">--</div>
+              <div class="form-grid-2" style="margin-top:8px;">
+                <div>
+                  <label class="inspector-label" style="margin-bottom:3px;"><span>In (s)</span></label>
+                  <input type="number" step="0.1" min="0" class="inspector-input" id="insp-in-time" />
+                </div>
+                <div>
+                  <label class="inspector-label" style="margin-bottom:3px;"><span>Out (s)</span></label>
+                  <input type="number" step="0.1" min="0.5" class="inspector-input" id="insp-out-time" />
+                </div>
+              </div>
+            </div>
+
+            <div class="inspector-group">
+              <div class="slider-row">
+                <div class="inspector-label"><span>Scale / Punch-In</span><span id="insp-scale-val">100%</span></div>
+                <input type="range" min="80" max="150" value="100" id="insp-scale-slider" />
+              </div>
+              <div class="slider-row">
+                <div class="inspector-label"><span>Audio Volume (Monitor)</span><span id="insp-gain-val">100%</span></div>
+                <input type="range" min="0" max="100" value="100" id="insp-gain-slider" />
+              </div>
+              <div class="slider-row">
+                <div class="inspector-label"><span>Playback Speed</span><span id="insp-speed-val">1.00x</span></div>
+                <input type="range" min="50" max="200" value="100" id="insp-speed-slider" />
+              </div>
+            </div>
+
+            <div class="inspector-group">
+              <div class="inspector-label"><span>AI Editorial Rationale</span></div>
+              <div style="font-size:0.78rem;color:var(--ink-secondary);background:var(--bg-canvas);padding:9px;border-radius:8px;border:1px solid var(--border-hairline);line-height:1.45;" id="insp-ai-desc">
+                Click any clip in the timeline or Media Bin to inspect its cut timestamps and rationale.
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <button class="btn btn-primary" id="btn-preview-selected-cut" style="width:100%;" type="button">
+                Preview Selected Source Cut
+              </button>
+              <button class="btn btn-ghost" id="btn-goto-planner" style="width:100%;" type="button">
+                Open AI Planner &amp; Script →
+              </button>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Bottom Multi-Track NLE Timeline -->
+      <section class="timeline-dock">
+        <div class="timeline-toolbar">
+          <div class="tool-group" style="flex-wrap:wrap;">
+            <button class="tool-chip-btn" id="btn-move-left" type="button" title="Move selected cut earlier">← Left</button>
+            <button class="tool-chip-btn" id="btn-move-right" type="button" title="Move selected cut later">Right →</button>
+            <button class="tool-chip-btn" id="btn-razor-tool" type="button">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/></svg>
+              Razor Split (C)
+            </button>
+            <button class="tool-chip-btn" id="btn-ripple-delete" type="button">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              Ripple Delete
+            </button>
+            <button class="tool-chip-btn" id="btn-add-blank" type="button">+ Blank</button>
+            <button class="tool-chip-btn" id="btn-inspect-monitor" type="button" title="Detect cuts from active monitor video into timeline">Load Video Cuts</button>
+            <button class="tool-chip-btn" id="btn-auto-duck" type="button">Music Mix</button>
+          </div>
+
+          <div class="tool-group">
+            <span id="timeline-status-hint" style="font-size:0.72rem;color:var(--ink-muted);margin-right:6px;">
+              Drag clip edges to trim · C to split
+            </span>
+            <button class="tool-chip-btn primary-chip" id="btn-render-timeline" type="button">
+              Render Timeline Edits
+            </button>
+          </div>
+        </div>
+
+        <div class="timeline-body">
+          <div class="track-headers">
+            <div class="track-header-item">
+              <span>Placeholders</span>
+              <span class="track-badge" style="background:var(--marigold-soft);color:#8A5808;">V2</span>
+            </div>
+            <div class="track-header-item">
+              <span>Primary Edit</span>
+              <span class="track-badge" style="background:var(--vermilion-soft);color:var(--vermilion);">V1</span>
+            </div>
+            <div class="track-header-item">
+              <span>Dialogue Stem</span>
+              <span class="track-badge" style="background:var(--jade-soft);color:var(--jade);">A1</span>
+            </div>
+            <div class="track-header-item">
+              <span>Music Track</span>
+              <span class="track-badge" style="background:var(--cobalt-soft);color:var(--cobalt);">A2</span>
+            </div>
+          </div>
+
+          <div class="tracks-scroll-area" id="timeline-scroll-area">
+            <div class="time-ruler" id="timeline-ruler"></div>
+            <div class="track-lane" id="lane-V2"></div>
+            <div class="track-lane" id="lane-V1"></div>
+            <div class="track-lane" id="lane-A1"></div>
+            <div class="track-lane" id="lane-A2"></div>
+            <div id="timeline-playhead"></div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- =======================================================
+         PAGE 2: INGEST & MULTIMODAL RAG
+         ======================================================= -->
+    <section id="page-ingest" class="page-view subpage-grid">
+      <div class="page-hero-bar">
+        <div>
+          <h1>Multimodal Ingest &amp; Semantic Video RAG</h1>
+          <p>Powered by motion-adaptive frame extraction, Whisper ASR alignment, and ChromaDB vector indexing across raw clips.</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="btn btn-ghost" id="btn-rag-show-all" type="button">Show All Cached Scenes</button>
+          <button class="btn btn-primary" id="btn-return-studio" type="button">Return to Studio</button>
+        </div>
+      </div>
+
+      <div class="two-col-cards">
+        <!-- Vector Search Card -->
+        <div class="card-surface">
+          <div class="card-header-row">
+            <div class="card-title">
+              <span style="width:10px;height:10px;border-radius:50%;background:var(--cobalt);"></span>
+              Semantic Shot Retrieval (Video RAG)
+            </div>
+            <span id="rag-library-stats" style="font-family:var(--font-mono);font-size:0.72rem;color:var(--cobalt);">Loading cache...</span>
+          </div>
+
+          <div class="rag-search-bar">
+            <input type="text" id="rag-query-input" placeholder="Search shots by action, mood, or dialogue (e.g., 'ambulance traffic' or 'volunteer yellow vest')..." />
+            <button class="btn btn-primary" id="btn-rag-search" type="button">Search</button>
+          </div>
+
+          <div class="rag-results-grid" id="rag-results-grid">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+
+        <!-- Cached Clips & Whisper Dialogue Log -->
+        <div class="card-surface">
+          <div class="card-header-row">
+            <div class="card-title">
+              <span style="width:10px;height:10px;border-radius:50%;background:var(--vermilion);"></span>
+              Cached Scene &amp; Whisper Dialogue Log
+            </div>
+            <select class="lut-select" id="ingest-clip-filter" style="max-width:200px;">
+              <option value="">All Clips</option>
+            </select>
+          </div>
+
+          <div class="transcript-box" id="transcript-box">
+            <div style="color:var(--ink-muted);">Loading analyzed scenes &amp; dialogue segments...</div>
+          </div>
+
+          <div style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;font-size:0.76rem;color:var(--ink-secondary);">
+            <span>Click any scene card or log entry to jump &amp; preview in Studio NLE.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================
+         PAGE 3: STYLE DNA ANALYZER
+         ======================================================= -->
+    <section id="page-style" class="page-view subpage-grid">
+      <div class="page-hero-bar">
+        <div>
+          <h1>Creator Style DNA &amp; Pacing Telemetry</h1>
+          <p>Motion-adaptive cut detection, transitions, average shot length (ASL), and narrative storytelling synthesis.</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <select class="lut-select" id="style-video-select" style="min-width:190px;">
+            <option value="">Choose video to analyze...</option>
+          </select>
+          <label class="btn btn-ghost" style="cursor:pointer;">
+            + Upload
+            <input type="file" id="upload-style-video-input" accept="video/*" style="display:none;" />
+          </label>
+          <input id="style-fps" class="inspector-input" type="number" step="0.1" min="0.2" max="5" placeholder="Auto FPS" style="width:95px;" />
+          <label class="toggle-inline">
+            <input id="style-no-cache" type="checkbox" /> Re-analyze
+          </label>
+          <button class="btn btn-primary" id="btn-analyze-style" type="button">Analyze Style</button>
+          <select class="lut-select" id="style-saved-select">
+            <option value="">Load saved .json...</option>
+          </select>
+          <button class="btn btn-blend" id="btn-apply-style" type="button" style="display:none;">
+            Clone Style DNA onto Pipeline
+          </button>
+        </div>
+      </div>
+
+      <div id="style-progress-card" class="card-surface" style="display:none;">
+        <div class="card-header-row">
+          <div class="card-title">Live Style Analysis</div>
+          <span id="style-stage-pill" class="tag-chip" style="background:var(--marigold-soft);color:#8A5808;">Running...</span>
+        </div>
+        <div id="style-console" class="console-live" style="height:130px;"></div>
+      </div>
+
+      <div id="style-empty-banner" class="card-surface" style="text-align:center;color:var(--ink-secondary);padding:32px;">
+        Select a video above and click <strong>Analyze Style</strong>, or load an existing profile such as <code>output_style.json</code>.
+      </div>
+
+      <div id="style-dashboard" style="display:none;flex-direction:column;gap:18px;">
+        <div class="card-surface" style="border-color:rgba(91,62,150,0.3);">
+          <div class="card-header-row">
+            <div>
+              <div class="card-title" style="color:var(--indigo);">Executive Directorial Thesis</div>
+              <div id="style-source-name" style="font-size:0.75rem;color:var(--ink-muted);margin-top:2px;"></div>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn-ghost" id="btn-download-style-json" type="button">Export JSON</button>
+              <button class="btn btn-ghost" id="btn-download-style-md" type="button">Export Markdown</button>
+            </div>
+          </div>
+          <p id="style-summary-text" style="font-size:0.88rem;color:var(--ink-primary);line-height:1.55;"></p>
+        </div>
+
+        <div class="dna-metrics-row" id="style-kpis"></div>
+
+        <div class="two-col-cards">
+          <div class="card-surface">
+            <div class="card-header-row">
+              <div class="card-title">Shot Framing &amp; Camera Motion Distribution</div>
+            </div>
+            <div class="pacing-chart-bars" id="pacing-bars-container"></div>
+          </div>
+
+          <div class="card-surface">
+            <div class="card-header-row">
+              <div class="card-title">Extracted Editorial &amp; Transition Rules</div>
+            </div>
+            <div id="style-rules-container" style="display:flex;flex-direction:column;gap:10px;font-size:0.82rem;"></div>
+            <div style="display:flex;gap:8px;margin-top:12px;">
+              <div style="flex:1;height:22px;border-radius:6px;background:#D94E34;" title="Vermilion"></div>
+              <div style="flex:1;height:22px;border-radius:6px;background:#E59A24;" title="Marigold"></div>
+              <div style="flex:1;height:22px;border-radius:6px;background:#1F7A6E;" title="Jade"></div>
+              <div style="flex:1;height:22px;border-radius:6px;background:#2B59C3;" title="Cobalt"></div>
+              <div style="flex:1;height:22px;border-radius:6px;background:#5B3E96;" title="Indigo"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card-surface">
+          <div class="card-header-row">
+            <div class="card-title">8-Dimension Visual Craft &amp; Storytelling Breakdown</div>
+          </div>
+          <div id="style-dimensions" class="dim-cards-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================
+         PAGE 4: AI CUT PLANNER & REVIEWER QA
+         ======================================================= -->
+    <section id="page-planner" class="page-view subpage-grid">
+      <div class="page-hero-bar">
+        <div>
+          <h1>AI Cut Planner &amp; Continuity Reviewer</h1>
+          <p>Assemble raw footage from a script or Auto-Beat synthesis, mix audio tracks, and run closed-loop QA auditing.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-ghost" id="btn-dry-run" type="button">Dry Run (Analyze Only)</button>
+          <button class="btn btn-blend" id="btn-preview-plan" type="button">Preview Script &amp; Cuts</button>
+          <button class="btn btn-primary" id="btn-run-edit" type="button">Commit &amp; Render AI Edit</button>
+          <button class="btn btn-ghost" id="btn-sync-edl" type="button">Bottom Timeline →</button>
+        </div>
+      </div>
+
+      <div class="two-col-cards">
+        <!-- Left: Script / Auto-Beat / Audio / Engine Settings + EDL Table -->
+        <div class="card-surface" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="card-header-row" style="margin-bottom:0;">
+            <div class="card-title">Script, Auto-Beat &amp; Edit Parameters</div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <select class="lut-select" id="script-file-select">
+                <option value="">Load .txt...</option>
+              </select>
+              <label class="btn btn-ghost" style="padding:5px 10px;font-size:0.74rem;cursor:pointer;">
+                Upload .txt
+                <input type="file" id="upload-script-input" accept=".txt,.md" style="display:none;" />
+              </label>
+            </div>
+          </div>
+
+          <label class="toggle-inline" style="color:var(--cobalt);">
+            <input id="edit-auto-beat" type="checkbox" />
+            Auto-Beat Mode (Edit without a script — AI discovers story beats from footage)
+          </label>
+
+          <div id="auto-beat-options" class="form-grid-2" style="display:none;">
+            <div>
+              <label class="inspector-label">Vibe / Creative Direction</label>
+              <input id="edit-auto-vibe" class="inspector-input" type="text" placeholder="e.g. energetic highlight, calm doc" />
+            </div>
+            <div>
+              <label class="inspector-label">Target Duration (seconds)</label>
+              <input id="edit-auto-duration" class="inspector-input" type="number" min="10" max="600" placeholder="Auto" />
+            </div>
+          </div>
+
+          <textarea id="script-textarea" class="script-editor-area" placeholder="Paste your script here, or enable Auto-Beat Mode above..."></textarea>
+
+          <!-- Style & Music Conditioning -->
+          <div class="form-grid-2">
+            <div>
+              <label class="inspector-label">Style Profile (.json)</label>
+              <select id="edit-style-profile" class="inspector-input">
+                <option value="">None (Standard Pacing)</option>
+              </select>
+            </div>
+            <div>
+              <label class="inspector-label">Or Reference Style Video</label>
+              <select id="edit-style-video" class="inspector-input">
+                <option value="">None</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <div class="inspector-label">
+              <span>Background Music Track (Optional)</span>
+              <label style="color:var(--vermilion);cursor:pointer;">
+                + Upload Audio
+                <input id="upload-audio-input" type="file" accept="audio/*" style="display:none;" />
+              </label>
+            </div>
+            <div class="form-grid-3">
+              <select id="edit-music-select" class="inspector-input">
+                <option value="">No background music</option>
+              </select>
+              <div>
+                <div class="inspector-label" style="margin-bottom:2px;"><span>Vol</span><span id="music-vol-label">0.15</span></div>
+                <input id="edit-music-vol" type="range" min="0" max="1" step="0.05" value="0.15" />
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input id="edit-fade-in" class="inspector-input" type="number" min="0" max="15" step="0.5" value="2.0" title="Fade In (s)" />
+                <input id="edit-fade-out" class="inspector-input" type="number" min="0" max="15" step="0.5" value="3.0" title="Fade Out (s)" />
+              </div>
+            </div>
+            <label class="toggle-inline" style="margin-top:6px;">
+              <input id="edit-music-loop" type="checkbox" checked /> Loop music to fill video duration
+            </label>
+          </div>
+
+          <!-- Engine Options -->
+          <details>
+            <summary style="cursor:pointer;font-size:0.78rem;font-weight:700;color:var(--ink-secondary);">Engine &amp; Model Settings</summary>
+            <div class="form-grid-2" style="margin-top:10px;">
+              <div>
+                <label class="inspector-label">Vision Model</label>
+                <select id="cfg-vision-model" class="inspector-input"></select>
+              </div>
+              <div>
+                <label class="inspector-label">Planner / Review LLM</label>
+                <select id="cfg-llm-model" class="inspector-input"></select>
+              </div>
+            </div>
+            <div class="form-grid-3" style="margin-top:10px;">
+              <div>
+                <label class="inspector-label">Whisper</label>
+                <select id="cfg-whisper" class="inspector-input">
+                  <option value="tiny">tiny</option>
+                  <option value="base">base</option>
+                  <option value="small" selected>small</option>
+                  <option value="medium">medium</option>
+                </select>
+              </div>
+              <div>
+                <label class="inspector-label">FPS (Blank=Auto)</label>
+                <input id="cfg-fps" class="inspector-input" type="number" min="1" max="10" placeholder="Adaptive" />
+              </div>
+              <div>
+                <label class="inspector-label">Max Loops</label>
+                <input id="cfg-max-iter" class="inspector-input" type="number" min="1" max="6" value="3" />
+              </div>
+            </div>
+            <div class="form-grid-3" style="margin-top:10px;">
+              <div>
+                <label class="inspector-label">Pass Threshold</label>
+                <input id="cfg-threshold" class="inspector-input" type="number" min="40" max="100" value="80" />
+              </div>
+              <div>
+                <label class="inspector-label">Missing Footage</label>
+                <select id="cfg-on-missing" class="inspector-input">
+                  <option value="blank" selected>Blank Placeholder</option>
+                  <option value="skip">Skip Scene</option>
+                  <option value="closest">Closest Footage</option>
+                </select>
+              </div>
+              <div>
+                <label class="inspector-label">Output File</label>
+                <input id="cfg-output" class="inspector-input" type="text" value="output_ui.mp4" />
+              </div>
+            </div>
+            <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;">
+              <label class="toggle-inline"><input id="cfg-adaptive-fps" type="checkbox" checked /> Adaptive Motion FPS</label>
+              <label class="toggle-inline"><input id="cfg-use-rag" type="checkbox" checked /> Enable Video RAG</label>
+              <label class="toggle-inline"><input id="cfg-no-loop" type="checkbox" /> Skip Review Loop</label>
+            </div>
+          </details>
+
+          <!-- Generated EDL Table -->
+          <div style="border-top:1px solid var(--border-hairline);padding-top:12px;">
+            <div class="card-header-row" style="margin-bottom:8px;">
+              <div class="card-title" style="font-size:0.86rem;">Autonomous EDL Plan</div>
+              <span class="tag-chip" id="edl-count-pill" style="background:var(--jade-soft);color:var(--jade);">0 Cuts</span>
+            </div>
+            <div style="max-height:220px;overflow-y:auto;">
+              <table class="edl-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Timecode</th>
+                    <th>Track</th>
+                    <th>Clip &amp; Creative Rationale</th>
+                  </tr>
+                </thead>
+                <tbody id="edl-table-body">
+                  <tr><td colspan="4" style="color:var(--ink-muted);text-align:center;">Run the AI Edit Pipeline to populate the Edit Decision List.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: End-Video Script Preview + Closed-Loop Reviewer Audit & Live Console -->
+        <div class="card-surface" style="display:flex;flex-direction:column;gap:14px;">
+          <!-- Pre-Commit End-Video Script Preview -->
+          <div id="precommit-script-card" style="background:var(--bg-canvas);border:1px solid var(--border-hairline);border-radius:10px;padding:12px;">
+            <div class="card-header-row" style="margin-bottom:8px;">
+              <div class="card-title" style="font-size:0.88rem;">End-Video Script Preview (Before Commit)</div>
+              <span id="end-script-status" class="tag-chip" style="background:var(--cobalt-soft);color:var(--cobalt);">No Draft Yet</span>
+            </div>
+            <textarea id="end-script-textarea" class="script-editor-area" style="min-height:170px;font-family:var(--font-mono);font-size:0.74rem;" placeholder="Click 'Preview Script &amp; Cuts' before rendering to inspect the exact timestamped dialogue, visuals, and story flow of the final video..."></textarea>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+              <button class="btn btn-primary" id="btn-commit-from-preview" style="padding:5px 11px;font-size:0.75rem;" type="button">Approve &amp; Commit Edit</button>
+              <button class="btn btn-blend" id="btn-tweak-in-timeline" style="padding:5px 11px;font-size:0.75rem;" type="button">Edit in Bottom Timeline →</button>
+              <button class="btn btn-ghost" id="btn-download-end-script" style="padding:5px 10px;font-size:0.74rem;" type="button">Download Script (.txt)</button>
+            </div>
+          </div>
+
+          <div id="post-edit-timeline-banner" class="audit-item fixed" style="display:none;justify-content:space-between;align-items:center;gap:10px;">
+            <div>
+              <strong style="font-size:0.82rem;">Edit Ready for Fine-Tuning</strong>
+              <p id="post-edit-banner-msg" style="font-size:0.75rem;color:var(--ink-secondary);margin-top:2px;">
+                Use the multi-track timeline bar at the bottom of Studio NLE to trim, split, reorder, or re-render changes.
+              </p>
+            </div>
+            <button class="btn btn-blend" id="btn-open-post-edit-timeline" style="padding:6px 12px;font-size:0.75rem;flex-shrink:0;" type="button">
+              Open Bottom Timeline →
+            </button>
+          </div>
+
+          <div class="card-header-row" style="margin-bottom:0;border-top:1px solid var(--border-hairline);padding-top:12px;">
+            <div class="card-title">Reviewer Safeguards &amp; QA Audit</div>
+            <span id="qa-score-pill" class="tag-chip" style="background:var(--marigold-soft);color:#8A5808;">Awaiting Review</span>
+          </div>
+
+          <div id="qa-audit-list">
+            <div class="audit-item">
+              <div>
+                <strong style="font-size:0.83rem;">Closed-Loop Compliance Auditor</strong>
+                <p style="font-size:0.76rem;color:var(--ink-secondary);margin-top:3px;">
+                  After rendering, CutSense watches the output frame-by-frame to audit chronological order, script coverage, visual match, and pacing.
+                </p>
+              </div>
+              <span class="tag-chip" style="background:#fff;color:var(--ink-secondary);">Ready</span>
+            </div>
+          </div>
+
+          <div style="border-top:1px solid var(--border-hairline);padding-top:12px;">
+            <div class="card-header-row" style="margin-bottom:8px;">
+              <div class="card-title" style="font-size:0.86rem;">
+                Live Pipeline Console
+                <span id="edit-stage-pill" class="tag-chip" style="background:var(--bg-surface-2);color:var(--ink-secondary);">Idle</span>
+              </div>
+              <button class="btn btn-ghost" id="btn-clear-edit-logs" style="padding:4px 9px;font-size:0.72rem;" type="button">Clear</button>
+            </div>
+            <div id="edit-console" class="console-live">Ready. Select footage in Studio NLE, configure script/Auto-Beat, and click Run AI Edit Pipeline.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- =========================================================
+       RENDER / EXPORT MODAL
+       ========================================================= -->
+  <div class="modal-backdrop" id="export-modal">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <h3 style="font-family:var(--font-display);font-size:1.3rem;">Render Master Sequence</h3>
+        <button class="btn btn-ghost" id="btn-close-modal" style="padding:4px 9px;" type="button">✕</button>
+      </div>
+      <p style="font-size:0.83rem;color:var(--ink-secondary);margin-bottom:14px;">
+        Launch the full CutSense AI autonomous pipeline using your selected Media Bin clips, script (or Auto-Beat), Style DNA, and Music Track.
+      </p>
+      <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px;">
+        <label style="font-size:0.78rem;font-weight:600;">Output Video Filename (.mp4)</label>
+        <input id="modal-output-name" class="inspector-input" type="text" value="output_ui.mp4" />
+        <label style="font-size:0.78rem;font-weight:600;">Encoding Details</label>
+        <div class="inspector-input" style="font-family:var(--font-mono);font-size:0.74rem;color:var(--ink-secondary);">
+          MP4 · libx264 (H.264) + AAC Audio · 30 FPS
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+        <button class="btn btn-ghost" id="btn-cancel-modal" type="button">Cancel</button>
+        <button class="btn btn-blend" id="btn-modal-preview-script" type="button">Preview Script First</button>
+        <button class="btn btn-primary" id="btn-modal-start-render" type="button">Commit &amp; Render AI Edit</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="studio-toast">
+    <span style="width:8px;height:8px;border-radius:50%;background:#E59A24;"></span>
+    <span id="toast-msg">Action applied</span>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

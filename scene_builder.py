@@ -65,10 +65,58 @@ def build_scenes(
     transcript_segments: list[TranscriptSegment],
     similarity_threshold: float = 0.42,
     source_file: str = "",
+    cuts: list[dict] | None = None,
 ) -> list[VideoScene]:
-    """Group consecutive similar frames into scenes and attach transcript."""
+    """Group frames into scenes (using optical cuts when provided, else keyword similarity) and attach transcript."""
     if not frame_descriptions:
         return []
+
+    if cuts:
+        scenes: list[VideoScene] = []
+        for idx, shot in enumerate(cuts, start=1):
+            start_time = float(shot["start_time"])
+            end_time = float(shot["end_time"])
+            if end_time <= start_time:
+                continue
+
+            matching_frames = [
+                f for f in frame_descriptions
+                if start_time - 0.05 <= f.timestamp < end_time
+            ]
+            if not matching_frames:
+                # Pick nearest frame to shot midpoint
+                mid = (start_time + end_time) / 2.0
+                nearest = min(frame_descriptions, key=lambda f: abs(f.timestamp - mid))
+                matching_frames = [nearest]
+
+            # Combine distinct descriptions if motion caused multiple varied frames
+            unique_descs: list[str] = []
+            for f in matching_frames:
+                d = f.description.strip()
+                if d and not any(_similarity(d, prev) >= 0.75 for prev in unique_descs):
+                    unique_descs.append(d)
+            merged_desc = " ".join(unique_descs[:2]) if unique_descs else matching_frames[0].description
+
+            dialogue_parts: list[str] = []
+            for seg in transcript_segments:
+                if seg.start_time < end_time and seg.end_time > start_time:
+                    dialogue_parts.append(seg.text)
+            dialogue = " ".join(dialogue_parts) if dialogue_parts else None
+            mood = _infer_mood(merged_desc)
+
+            scenes.append(
+                VideoScene(
+                    scene_id=idx,
+                    source_file=source_file,
+                    start_time=round(start_time, 3),
+                    end_time=round(end_time, 3),
+                    visual_description=merged_desc,
+                    dialogue=dialogue,
+                    mood=mood,
+                )
+            )
+        if scenes:
+            return scenes
 
     # Group consecutive similar frames into scenes
     scenes_raw: list[list[FrameDescription]] = [[frame_descriptions[0]]]

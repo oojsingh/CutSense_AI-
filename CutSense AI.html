@@ -1,0 +1,2481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CutSense AI — Intelligent Video Cutting Room</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-canvas: #FAF8F5;
+      --bg-surface: #FFFFFF;
+      --bg-surface-2: #F3F0EA;
+      --bg-surface-3: #EAE5DC;
+      --ink-primary: #181715;
+      --ink-secondary: #58544E;
+      --ink-muted: #8B857C;
+      --border-hairline: #E3DDD3;
+      --border-strong: #CFC7BA;
+
+      /* Traditional + Modern Color Blends */
+      --vermilion: #D94E34;      /* Primary Action / Razor */
+      --vermilion-soft: #FCECE8;
+      --marigold: #E59A24;       /* Warm Accent / B-Roll */
+      --marigold-soft: #FDF5E6;
+      --jade: #1F7A6E;           /* Audio / Approved */
+      --jade-soft: #E6F3F1;
+      --cobalt: #2B59C3;         /* AI Semantic / RAG */
+      --cobalt-soft: #EBF0FC;
+      --indigo: #5B3E96;         /* Style DNA / Telemetry */
+      --indigo-soft: #EFEBF8;
+
+      --blend-gradient: linear-gradient(135deg, #D94E34 0%, #E59A24 36%, #1F7A6E 70%, #2B59C3 100%);
+      --blend-warm: linear-gradient(135deg, #D94E34 0%, #E59A24 100%);
+      --blend-cool: linear-gradient(135deg, #1F7A6E 0%, #2B59C3 100%);
+
+      --shadow-sm: 0 2px 6px rgba(24, 23, 21, 0.04);
+      --shadow-md: 0 8px 24px rgba(24, 23, 21, 0.07);
+      --shadow-lg: 0 18px 44px rgba(24, 23, 21, 0.12);
+
+      --font-display: 'Fraunces', Georgia, serif;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: var(--bg-canvas);
+      color: var(--ink-primary);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* =========================================================
+       2.0-SECOND FOREPLAY INTRO SPLASH
+       ========================================================= */
+    #intro-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: #FAF8F5;
+      background-image:
+        radial-gradient(circle at 18% 22%, rgba(217, 78, 52, 0.08) 0%, transparent 42%),
+        radial-gradient(circle at 82% 78%, rgba(43, 89, 195, 0.08) 0%, transparent 45%),
+        radial-gradient(circle at 75% 20%, rgba(229, 154, 36, 0.07) 0%, transparent 38%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.65s cubic-bezier(0.77, 0, 0.175, 1), opacity 0.55s ease;
+    }
+
+    #intro-splash.curtain-up {
+      transform: translateY(-100%);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .splash-emblem {
+      position: relative;
+      width: 96px;
+      height: 96px;
+      margin-bottom: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .splash-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 26px;
+      padding: 3px;
+      background: var(--blend-gradient);
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      animation: spinSlow 4s linear infinite;
+    }
+
+    .splash-core {
+      width: 78px;
+      height: 78px;
+      background: var(--bg-surface);
+      border-radius: 20px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .razor-slash {
+      position: absolute;
+      width: 140%;
+      height: 2.5px;
+      background: var(--vermilion);
+      transform: rotate(-32deg) translateX(-100%);
+      animation: slashCut 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.35s forwards;
+    }
+
+    @keyframes slashCut {
+      0% { transform: rotate(-32deg) translateX(-100%); }
+      50% { transform: rotate(-32deg) translateX(0%); }
+      100% { transform: rotate(-32deg) translateX(100%); opacity: 0; }
+    }
+
+    @keyframes spinSlow {
+      to { transform: rotate(360deg); }
+    }
+
+    .splash-title {
+      font-family: var(--font-display);
+      font-size: 2.35rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: var(--ink-primary);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      opacity: 0;
+      transform: translateY(10px);
+      animation: fadeSlideUp 0.55s ease 0.2s forwards;
+    }
+
+    .splash-title span.ai-pill {
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      color: #fff;
+      background: var(--blend-gradient);
+      letter-spacing: 0.04em;
+    }
+
+    .splash-sub {
+      margin-top: 8px;
+      font-size: 0.9rem;
+      color: var(--ink-secondary);
+      letter-spacing: 0.01em;
+      opacity: 0;
+      animation: fadeSlideUp 0.55s ease 0.38s forwards;
+    }
+
+    .splash-loader-track {
+      margin-top: 28px;
+      width: 240px;
+      height: 5px;
+      background: var(--bg-surface-3);
+      border-radius: 999px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .splash-loader-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: var(--blend-gradient);
+      animation: loadFill 1.85s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+    }
+
+    @keyframes loadFill {
+      0% { width: 0%; }
+      45% { width: 62%; }
+      100% { width: 100%; }
+    }
+
+    @keyframes fadeSlideUp {
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* =========================================================
+       TOP STUDIO HEADER & NAVIGATION
+       ========================================================= */
+    header.studio-topbar {
+      height: 58px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border-hairline);
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-shrink: 0;
+      z-index: 40;
+    }
+
+    .brand-cluster {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-logo-btn {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: none;
+      border: none;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: var(--blend-gradient);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-weight: 700;
+      box-shadow: 0 3px 10px rgba(217, 78, 52, 0.25);
+    }
+
+    .brand-name {
+      font-family: var(--font-display);
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: var(--ink-primary);
+      letter-spacing: -0.02em;
+    }
+
+    .project-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 11px;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-hairline);
+      border-radius: 999px;
+      font-size: 0.78rem;
+      color: var(--ink-secondary);
+      font-weight: 500;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--jade);
+      box-shadow: 0 0 0 3px rgba(31, 122, 110, 0.16);
+    }
+
+    /* Module Navigation Tabs */
+    nav.module-tabs {
+      display: flex;
+      align-items: center;
+      background: var(--bg-surface-2);
+      padding: 4px;
+      border-radius: 12px;
+      border: 1px solid var(--border-hairline);
+      gap: 4px;
+    }
+
+    .tab-btn {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 14px;
+      border: none;
+      background: transparent;
+      border-radius: 8px;
+      font-family: var(--font-sans);
+      font-size: 0.81rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .tab-btn:hover {
+      color: var(--ink-primary);
+      background: rgba(255, 255, 255, 0.55);
+    }
+
+    .tab-btn.active {
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .tab-btn .tab-badge {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-weight: 600;
+    }
+
+    .tab-btn[data-page="studio"] .tab-badge { background: var(--vermilion-soft); color: var(--vermilion); }
+    .tab-btn[data-page="ingest"] .tab-badge { background: var(--cobalt-soft); color: var(--cobalt); }
+    .tab-btn[data-page="style"] .tab-badge { background: var(--indigo-soft); color: var(--indigo); }
+    .tab-btn[data-page="planner"] .tab-badge { background: var(--jade-soft); color: var(--jade); }
+
+    /* Topbar Right Actions */
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 7px 14px;
+      border-radius: 9px;
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+
+    .btn-ghost {
+      background: var(--bg-surface);
+      border-color: var(--border-hairline);
+      color: var(--ink-secondary);
+    }
+
+    .btn-ghost:hover {
+      border-color: var(--border-strong);
+      color: var(--ink-primary);
+      background: var(--bg-surface-2);
+    }
+
+    .btn-primary {
+      background: var(--vermilion);
+      color: #fff;
+      box-shadow: 0 3px 10px rgba(217, 78, 52, 0.24);
+    }
+
+    .btn-primary:hover {
+      background: #C44229;
+      transform: translateY(-1px);
+    }
+
+    .btn-blend {
+      background: var(--blend-gradient);
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(43, 89, 195, 0.22);
+    }
+
+    .btn-blend:hover {
+      filter: brightness(1.06);
+      transform: translateY(-1px);
+    }
+
+    /* =========================================================
+       MAIN WORKSPACE CONTAINER & PAGES
+       ========================================================= */
+    main.workspace-container {
+      flex: 1;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .page-view {
+      display: none;
+      width: 100%;
+      height: 100%;
+      animation: pageFade 0.25s ease;
+    }
+
+    .page-view.active {
+      display: flex;
+    }
+
+    @keyframes pageFade {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* =========================================================
+       PAGE 1: STUDIO NLE (VIDEO EDITOR & SCENE BUILDER)
+       ========================================================= */
+    .studio-layout {
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+    }
+
+    .studio-upper {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 310px 1fr 300px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    /* Left Media Bin */
+    .panel-box {
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .panel-box.left-bin {
+      border-right: 1px solid var(--border-hairline);
+    }
+
+    .panel-box.right-inspector {
+      border-left: 1px solid var(--border-hairline);
+    }
+
+    .panel-header {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg-canvas);
+      flex-shrink: 0;
+    }
+
+    .panel-title {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-secondary);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .panel-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+    }
+
+    /* Upload Dropzone */
+    .dropzone-mini {
+      border: 1.5px dashed var(--border-strong);
+      background: var(--bg-canvas);
+      border-radius: 12px;
+      padding: 14px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      margin-bottom: 14px;
+    }
+
+    .dropzone-mini:hover {
+      border-color: var(--vermilion);
+      background: var(--vermilion-soft);
+    }
+
+    .dropzone-mini p {
+      font-size: 0.79rem;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    .dropzone-mini span {
+      font-size: 0.71rem;
+      color: var(--ink-muted);
+    }
+
+    /* Media Clip Cards in Bin */
+    .media-bin-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .bin-clip-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px;
+      border-radius: 10px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-hairline);
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .bin-clip-card:hover {
+      border-color: var(--border-strong);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .bin-thumb {
+      width: 56px;
+      height: 38px;
+      border-radius: 7px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      font-weight: 600;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .bin-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .bin-info h4 {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .bin-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 3px;
+      font-size: 0.7rem;
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+    }
+
+    .tag-chip {
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 0.65rem;
+      font-weight: 600;
+      font-family: var(--font-sans);
+    }
+
+    /* Center Video Program Monitor */
+    .program-monitor-area {
+      background: var(--bg-canvas);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 20px;
+      min-height: 0;
+    }
+
+    .monitor-top-controls {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .aspect-switcher {
+      display: inline-flex;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 8px;
+      padding: 2px;
+    }
+
+    .aspect-btn {
+      padding: 4px 10px;
+      border: none;
+      background: transparent;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .aspect-btn.active {
+      background: var(--ink-primary);
+      color: #fff;
+    }
+
+    .lut-select {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      font-family: var(--font-sans);
+      font-size: 0.76rem;
+      font-weight: 500;
+      color: var(--ink-primary);
+      cursor: pointer;
+    }
+
+    .monitor-stage {
+      flex: 1;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 0;
+      padding: 10px 0;
+    }
+
+    .video-canvas-frame {
+      position: relative;
+      background: #141312;
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: var(--shadow-lg);
+      border: 1px solid rgba(24, 23, 21, 0.14);
+      aspect-ratio: 16 / 9;
+      height: 100%;
+      max-height: 100%;
+      max-width: 100%;
+      transition: aspect-ratio 0.25s ease;
+    }
+
+    .video-canvas-frame.ratio-9-16 {
+      aspect-ratio: 9 / 16;
+    }
+
+    .video-canvas-frame.ratio-1-1 {
+      aspect-ratio: 1 / 1;
+    }
+
+    #preview-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #uploaded-video-el {
+      display: none;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .safe-zone-overlay {
+      position: absolute;
+      inset: 8%;
+      border: 1px dashed rgba(255, 255, 255, 0.38);
+      border-radius: 6px;
+      pointer-events: none;
+      display: none;
+    }
+
+    .safe-zone-overlay.visible {
+      display: block;
+    }
+
+    .caption-overlay-box {
+      position: absolute;
+      bottom: 12%;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(24, 23, 21, 0.82);
+      backdrop-filter: blur(6px);
+      color: #FAF8F5;
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      text-align: center;
+      max-width: 84%;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      pointer-events: none;
+    }
+
+    .caption-overlay-box span.highlight-word {
+      color: #F7B733;
+    }
+
+    /* Transport Bar */
+    .transport-bar {
+      width: 100%;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 12px;
+      padding: 7px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .timecode-display {
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--ink-primary);
+      background: var(--bg-canvas);
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hairline);
+    }
+
+    .transport-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .t-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .t-btn:hover {
+      background: var(--bg-surface-2);
+    }
+
+    .t-btn.play-main {
+      width: 38px;
+      height: 38px;
+      background: var(--vermilion);
+      border-color: var(--vermilion);
+      color: #fff;
+      border-radius: 10px;
+    }
+
+    .t-btn.play-main:hover {
+      background: #C44229;
+    }
+
+    /* Right Inspector Controls */
+    .inspector-group {
+      margin-bottom: 16px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .inspector-group:last-child {
+      border-bottom: none;
+    }
+
+    .inspector-label {
+      font-size: 0.73rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--vermilion);
+      cursor: pointer;
+    }
+
+    .inspector-input {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      font-family: var(--font-sans);
+      font-size: 0.8rem;
+      color: var(--ink-primary);
+    }
+
+    /* =========================================================
+       MULTI-TRACK NLE TIMELINE (BOTTOM HALF OF STUDIO)
+       ========================================================= */
+    .timeline-dock {
+      height: 255px;
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+
+    .timeline-toolbar {
+      height: 40px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .tool-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tool-chip-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      cursor: pointer;
+    }
+
+    .tool-chip-btn:hover {
+      color: var(--ink-primary);
+      border-color: var(--border-strong);
+    }
+
+    .tool-chip-btn.razor-active {
+      background: var(--vermilion-soft);
+      border-color: var(--vermilion);
+      color: var(--vermilion);
+    }
+
+    .timeline-body {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .track-headers {
+      width: 150px;
+      border-right: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      display: flex;
+      flex-direction: column;
+      padding-top: 26px;
+      flex-shrink: 0;
+    }
+
+    .track-header-item {
+      height: 44px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.74rem;
+      font-weight: 600;
+    }
+
+    .track-badge {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-weight: 700;
+    }
+
+    .tracks-scroll-area {
+      flex: 1;
+      overflow-x: auto;
+      overflow-y: hidden;
+      position: relative;
+      background-image: linear-gradient(to right, var(--border-hairline) 1px, transparent 1px);
+      background-size: 60px 100%;
+    }
+
+    .time-ruler {
+      height: 26px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-surface-2);
+      position: relative;
+      cursor: pointer;
+      min-width: 1200px;
+    }
+
+    .ruler-tick {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 1px solid var(--border-strong);
+      padding-left: 4px;
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      user-select: none;
+    }
+
+    .track-lane {
+      height: 44px;
+      border-bottom: 1px solid var(--border-hairline);
+      position: relative;
+      min-width: 1200px;
+      display: flex;
+      align-items: center;
+    }
+
+    .timeline-clip {
+      position: absolute;
+      height: 34px;
+      border-radius: 7px;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.74rem;
+      font-weight: 600;
+      cursor: pointer;
+      user-select: none;
+      overflow: hidden;
+      border: 1.5px solid transparent;
+      transition: box-shadow 0.14s ease, transform 0.1s ease;
+    }
+
+    .timeline-clip.selected {
+      border-color: var(--ink-primary);
+      box-shadow: 0 0 0 2px rgba(24, 23, 21, 0.14);
+      z-index: 5;
+    }
+
+    .clip-v1 { background: var(--vermilion-soft); color: #8F2B19; border-color: rgba(217, 78, 52, 0.35); }
+    .clip-v2 { background: var(--marigold-soft); color: #8A5808; border-color: rgba(229, 154, 36, 0.4); }
+    .clip-a1 { background: var(--jade-soft); color: #124E46; border-color: rgba(31, 122, 110, 0.35); }
+    .clip-a2 { background: var(--cobalt-soft); color: #1B3B85; border-color: rgba(43, 89, 195, 0.35); }
+
+    /* Playhead Needle */
+    #timeline-playhead {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0px;
+      width: 2px;
+      background: var(--vermilion);
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    #timeline-playhead::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: -6px;
+      width: 14px;
+      height: 14px;
+      background: var(--vermilion);
+      clip-path: polygon(0 0, 100% 0, 50% 100%);
+    }
+
+    /* =========================================================
+       PAGE 2: INGEST & MULTIMODAL RAG
+       ========================================================= */
+    .subpage-grid {
+      width: 100%;
+      height: 100%;
+      padding: 22px 26px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .page-hero-bar {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .page-hero-bar h1 {
+      font-family: var(--font-display);
+      font-size: 1.65rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .page-hero-bar p {
+      font-size: 0.86rem;
+      color: var(--ink-secondary);
+      margin-top: 4px;
+    }
+
+    .two-col-cards {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 20px;
+    }
+
+    .card-surface {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .card-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .card-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .rag-search-bar {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .rag-search-bar input {
+      flex: 1;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-canvas);
+      font-size: 0.86rem;
+      color: var(--ink-primary);
+    }
+
+    .rag-results-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .rag-shot-card {
+      border: 1px solid var(--border-hairline);
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--bg-canvas);
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .rag-shot-card:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-md);
+    }
+
+    .rag-shot-banner {
+      height: 76px;
+      padding: 10px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      color: #fff;
+    }
+
+    .similarity-badge {
+      background: rgba(24, 23, 21, 0.72);
+      backdrop-filter: blur(4px);
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 600;
+    }
+
+    .rag-shot-body {
+      padding: 11px;
+    }
+
+    .rag-shot-body p {
+      font-size: 0.78rem;
+      color: var(--ink-primary);
+      line-height: 1.4;
+      margin-bottom: 8px;
+    }
+
+    /* Transcript Editor */
+    .transcript-box {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-hairline);
+      border-radius: 12px;
+      padding: 14px;
+      line-height: 1.85;
+      font-size: 0.86rem;
+      max-height: 330px;
+      overflow-y: auto;
+    }
+
+    .t-word {
+      padding: 2px 4px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+
+    .t-word:hover {
+      background: var(--cobalt-soft);
+    }
+
+    .t-word.filler {
+      background: var(--vermilion-soft);
+      color: var(--vermilion);
+      text-decoration: line-through;
+      font-weight: 600;
+    }
+
+    /* =========================================================
+       PAGE 3: STYLE DNA ANALYZER
+       ========================================================= */
+    .dna-metrics-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+    }
+
+    .metric-tile {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 14px;
+      padding: 16px;
+    }
+
+    .metric-tile .m-label {
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .metric-tile .m-val {
+      font-family: var(--font-display);
+      font-size: 1.7rem;
+      font-weight: 700;
+      margin-top: 6px;
+      color: var(--ink-primary);
+    }
+
+    .metric-tile .m-sub {
+      font-size: 0.75rem;
+      color: var(--jade);
+      margin-top: 4px;
+      font-weight: 500;
+    }
+
+    .pacing-chart-bars {
+      height: 160px;
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      padding: 14px;
+      background: var(--bg-canvas);
+      border-radius: 12px;
+      border: 1px solid var(--border-hairline);
+    }
+
+    .p-bar-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      height: 100%;
+      justify-content: flex-end;
+    }
+
+    .p-bar {
+      width: 100%;
+      border-radius: 6px 6px 2px 2px;
+      background: var(--blend-gradient);
+      transition: height 0.4s ease;
+    }
+
+    /* =========================================================
+       PAGE 4: AI PLANNER & REVIEWER AUDIT
+       ========================================================= */
+    .edl-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.81rem;
+    }
+
+    .edl-table th {
+      text-align: left;
+      padding: 10px 12px;
+      background: var(--bg-canvas);
+      border-bottom: 1px solid var(--border-hairline);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-secondary);
+    }
+
+    .edl-table td {
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border-hairline);
+      vertical-align: middle;
+    }
+
+    .audit-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px;
+      border-radius: 11px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-hairline);
+      margin-bottom: 10px;
+    }
+
+    .audit-item.fixed {
+      border-color: rgba(31, 122, 110, 0.35);
+      background: var(--jade-soft);
+    }
+
+    /* Toast Notification */
+    #studio-toast {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      background: var(--ink-primary);
+      color: #FAF8F5;
+      padding: 11px 18px;
+      border-radius: 11px;
+      font-size: 0.82rem;
+      font-weight: 500;
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transform: translateY(80px);
+      opacity: 0;
+      transition: all 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 8000;
+    }
+
+    #studio-toast.show {
+      transform: translateY(0);
+      opacity: 1;
+    }
+
+    /* Export Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(24, 23, 21, 0.45);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 5000;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 18px;
+      width: 460px;
+      max-width: 92vw;
+      padding: 24px;
+      box-shadow: var(--shadow-lg);
+    }
+
+    @media (max-width: 1100px) {
+      .studio-upper {
+        grid-template-columns: 240px 1fr 240px;
+      }
+      .two-col-cards, .dna-metrics-row {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- =========================================================
+       2.0-SECOND FOREPLAY SPLASH INTRO
+       ========================================================= -->
+  <div id="intro-splash" aria-label="CutSense AI Intro">
+    <div class="splash-emblem">
+      <div class="splash-ring"></div>
+      <div class="splash-core">
+        <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#181715" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="6" cy="6" r="3" stroke="#D94E34"/>
+          <circle cx="6" cy="18" r="3" stroke="#2B59C3"/>
+          <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+          <line x1="14.47" y1="14.48" x2="20" y2="20"/>
+          <line x1="8.12" y1="8.12" x2="12" y2="12"/>
+        </svg>
+        <div class="razor-slash"></div>
+      </div>
+    </div>
+    <div class="splash-title">
+      CutSense <span class="ai-pill">AI STUDIO</span>
+    </div>
+    <div class="splash-sub">Multimodal Video RAG · Style DNA · Autonomous Timeline</div>
+    <div class="splash-loader-track">
+      <div class="splash-loader-fill"></div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       TOP STUDIO HEADER
+       ========================================================= -->
+  <header class="studio-topbar">
+    <div class="brand-cluster">
+      <button class="brand-logo-btn" onclick="replayIntro()" title="Replay 2s Intro">
+        <div class="brand-mark">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>
+            <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+            <line x1="14.47" y1="14.48" x2="20" y2="20"/>
+            <line x1="8.12" y1="8.12" x2="12" y2="12"/>
+          </svg>
+        </div>
+        <span class="brand-name">CutSense AI</span>
+      </button>
+
+      <div class="project-pill">
+        <span class="status-dot"></span>
+        <span>Kyoto_Craft_Doc_v3.mp4</span>
+      </div>
+    </div>
+
+    <!-- Pipeline Navigation -->
+    <nav class="module-tabs" role="tablist">
+      <button class="tab-btn active" data-page="studio" onclick="switchPage('studio')">
+        <span>Studio NLE</span>
+        <span class="tab-badge">Timeline</span>
+      </button>
+      <button class="tab-btn" data-page="ingest" onclick="switchPage('ingest')">
+        <span>Ingest & RAG</span>
+        <span class="tab-badge">24 Shots</span>
+      </button>
+      <button class="tab-btn" data-page="style" onclick="switchPage('style')">
+        <span>Style DNA</span>
+        <span class="tab-badge">14.2 CPM</span>
+      </button>
+      <button class="tab-btn" data-page="planner" onclick="switchPage('planner')">
+        <span>AI Planner & QA</span>
+        <span class="tab-badge">EDL</span>
+      </button>
+    </nav>
+
+    <div class="topbar-actions">
+      <button class="btn btn-ghost" onclick="replayIntro()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+        Replay Intro
+      </button>
+      <button class="btn btn-blend" onclick="openExportModal()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Render Master
+      </button>
+    </div>
+  </header>
+
+  <!-- =========================================================
+       MAIN MULTI-PAGE WORKSPACE
+       ========================================================= -->
+  <main class="workspace-container">
+
+    <!-- =======================================================
+         PAGE 1: STUDIO NLE (MAIN EDITING ROOM)
+         ======================================================= -->
+    <section id="page-studio" class="page-view studio-layout active">
+      <div class="studio-upper">
+        <!-- Left Media Bin -->
+        <aside class="panel-box left-bin">
+          <div class="panel-header">
+            <span class="panel-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D94E34" stroke-width="2.2"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
+              Indexed Media Bin
+            </span>
+            <span style="font-family:var(--font-mono);font-size:0.7rem;color:var(--ink-muted);">6 Clips</span>
+          </div>
+          <div class="panel-scroll">
+            <label class="dropzone-mini" for="local-video-input">
+              <p>+ Import Raw Footage</p>
+              <span>Load local MP4 / MOV into preview monitor</span>
+              <input type="file" id="local-video-input" accept="video/*" style="display:none" onchange="handleLocalVideoUpload(event)" />
+            </label>
+
+            <div class="media-bin-list" id="media-bin-list">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+        </aside>
+
+        <!-- Center Program Monitor -->
+        <div class="program-monitor-area">
+          <div class="monitor-top-controls">
+            <div class="aspect-switcher">
+              <button class="aspect-btn active" onclick="setAspectRatio('16:9', this)">16:9 Wide</button>
+              <button class="aspect-btn" onclick="setAspectRatio('9:16', this)">9:16 Reel</button>
+              <button class="aspect-btn" onclick="setAspectRatio('1:1', this)">1:1 Square</button>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button class="btn btn-ghost" style="padding:4px 10px;font-size:0.74rem;" onclick="toggleSafeZones()">
+                Safe Guides
+              </button>
+              <select class="lut-select" id="lut-selector" onchange="changeColorLUT(this.value)">
+                <option value="natural">LUT: Archival Natural</option>
+                <option value="terracotta">LUT: Kyoto Terracotta</option>
+                <option value="celadon">LUT: Celadon Jade Film</option>
+                <option value="cobalt">LUT: Midnight Cobalt</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="monitor-stage">
+            <div class="video-canvas-frame" id="video-frame-box">
+              <canvas id="preview-canvas" width="960" height="540"></canvas>
+              <video id="uploaded-video-el" muted loop playsinline></video>
+              <div class="safe-zone-overlay" id="safe-zone-box"></div>
+              <div class="caption-overlay-box" id="dynamic-caption-box">
+                "Every chisel stroke shapes <span class="highlight-word">forty years</span> of patience."
+              </div>
+            </div>
+          </div>
+
+          <!-- Transport Controls -->
+          <div class="transport-bar">
+            <div class="timecode-display" id="timecode-readout">00:00:00:00</div>
+
+            <div class="transport-controls">
+              <button class="t-btn" onclick="seekToSeconds(0)" title="Jump to Start">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+              </button>
+              <button class="t-btn" onclick="stepPlayhead(-1)" title="Step Back 1s">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <button class="t-btn play-main" id="play-pause-btn" onclick="togglePlayback()" title="Play / Pause (Space)">
+                <svg id="play-icon-svg" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              </button>
+              <button class="t-btn" onclick="stepPlayhead(1)" title="Step Forward 1s">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+            </div>
+
+            <div style="font-family:var(--font-mono);font-size:0.74rem;color:var(--ink-secondary);">
+              24.00 FPS · 4K ProRes
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Clip Inspector -->
+        <aside class="panel-box right-inspector">
+          <div class="panel-header">
+            <span class="panel-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2B59C3" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              Clip & Scene Inspector
+            </span>
+          </div>
+          <div class="panel-scroll" id="inspector-panel-content">
+            <div class="inspector-group">
+              <div class="inspector-label"><span>Selected Segment</span><span id="insp-track-tag" style="color:var(--vermilion);">V1</span></div>
+              <input type="text" class="inspector-input" id="insp-clip-name" value="A-Roll: Master Artisan Intro" oninput="updateSelectedClipName(this.value)" />
+            </div>
+
+            <div class="inspector-group">
+              <div class="slider-row">
+                <div class="inspector-label"><span>Scale / Punch-In</span><span id="insp-scale-val">100%</span></div>
+                <input type="range" min="80" max="150" value="100" id="insp-scale-slider" oninput="updateInspectorVal('scale', this.value)" />
+              </div>
+              <div class="slider-row">
+                <div class="inspector-label"><span>Audio Gain (dB)</span><span id="insp-gain-val">+0.0 dB</span></div>
+                <input type="range" min="-24" max="12" value="0" id="insp-gain-slider" oninput="updateInspectorVal('gain', this.value)" />
+              </div>
+              <div class="slider-row">
+                <div class="inspector-label"><span>Playback Speed</span><span id="insp-speed-val">1.00x</span></div>
+                <input type="range" min="50" max="200" value="100" id="insp-speed-slider" oninput="updateInspectorVal('speed', this.value)" />
+              </div>
+            </div>
+
+            <div class="inspector-group">
+              <div class="inspector-label"><span>AI Semantic Tag</span></div>
+              <div style="font-size:0.78rem;color:var(--ink-secondary);background:var(--bg-canvas);padding:9px;border-radius:8px;border:1px solid var(--border-hairline);line-height:1.45;" id="insp-ai-desc">
+                Warm sunlight across cedar workbench; shallow depth of field; emotional hook sentence detected.
+              </div>
+            </div>
+
+            <button class="btn btn-primary" style="width:100%;" onclick="applyAutoPunchIn()">
+              Auto-Beat Punch-In (+12%)
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Bottom Multi-Track NLE Timeline -->
+      <section class="timeline-dock">
+        <div class="timeline-toolbar">
+          <div class="tool-group">
+            <button class="tool-chip-btn" id="btn-razor-tool" onclick="splitClipAtPlayhead()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/></svg>
+              Razor Split (C)
+            </button>
+            <button class="tool-chip-btn" onclick="deleteSelectedClip()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              Ripple Delete
+            </button>
+            <button class="tool-chip-btn" onclick="autoDuckAudio()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1F7A6E" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              Auto-Duck Music
+            </button>
+          </div>
+
+          <div style="font-size:0.74rem;color:var(--ink-muted);">
+            Click ruler to scrub · Select any clip to inspect or split
+          </div>
+        </div>
+
+        <div class="timeline-body">
+          <div class="track-headers">
+            <div class="track-header-item">
+              <span>B-Roll Overlay</span>
+              <span class="track-badge" style="background:var(--marigold-soft);color:#8A5808;">V2</span>
+            </div>
+            <div class="track-header-item">
+              <span>Primary A-Roll</span>
+              <span class="track-badge" style="background:var(--vermilion-soft);color:var(--vermilion);">V1</span>
+            </div>
+            <div class="track-header-item">
+              <span>Dialogue Stem</span>
+              <span class="track-badge" style="background:var(--jade-soft);color:var(--jade);">A1</span>
+            </div>
+            <div class="track-header-item">
+              <span>Koto & Ambient</span>
+              <span class="track-badge" style="background:var(--cobalt-soft);color:var(--cobalt);">A2</span>
+            </div>
+          </div>
+
+          <div class="tracks-scroll-area" id="timeline-scroll-area">
+            <div class="time-ruler" id="timeline-ruler" onclick="handleRulerClick(event)"></div>
+            <div class="track-lane" id="lane-V2"></div>
+            <div class="track-lane" id="lane-V1"></div>
+            <div class="track-lane" id="lane-A1"></div>
+            <div class="track-lane" id="lane-A2"></div>
+            <div id="timeline-playhead"></div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- =======================================================
+         PAGE 2: INGEST & MULTIMODAL RAG
+         ======================================================= -->
+    <section id="page-ingest" class="page-view subpage-grid">
+      <div class="page-hero-bar">
+        <div>
+          <h1>Multimodal Ingest & Semantic Video RAG</h1>
+          <p>Powered by frame extraction, Whisper ASR alignment, and dense vector indexing across all raw takes.</p>
+        </div>
+        <button class="btn btn-primary" onclick="switchPage('studio')">
+          Return to Timeline
+        </button>
+      </div>
+
+      <div class="two-col-cards">
+        <!-- Vector Search Card -->
+        <div class="card-surface">
+          <div class="card-header-row">
+            <div class="card-title">
+              <span style="width:10px;height:10px;border-radius:50%;background:var(--cobalt);"></span>
+              Semantic Shot Retrieval (Vector Store)
+            </div>
+            <span style="font-family:var(--font-mono);font-size:0.72rem;color:var(--cobalt);">768-dim Embeddings</span>
+          </div>
+
+          <div class="rag-search-bar">
+            <input type="text" id="rag-query-input" placeholder="Search shots by action, mood, or object (e.g., 'hands carving wood', 'golden hour')..." oninput="filterRagShots(this.value)" />
+            <button class="btn btn-primary" onclick="filterRagShots(document.getElementById('rag-query-input').value)">Search</button>
+          </div>
+
+          <div class="rag-results-grid" id="rag-results-grid">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+
+        <!-- Transcript Cleaner Card -->
+        <div class="card-surface">
+          <div class="card-header-row">
+            <div class="card-title">
+              <span style="width:10px;height:10px;border-radius:50%;background:var(--vermilion);"></span>
+              Whisper Transcript & Filler Cut
+            </div>
+            <button class="btn btn-ghost" style="padding:5px 10px;font-size:0.75rem;" onclick="removeFillerWords()">
+              Trim 4 Filler Words
+            </button>
+          </div>
+
+          <div class="transcript-box" id="transcript-box">
+            <span class="t-word" onclick="jumpFromTranscript(0.5)">Welcome</span>
+            <span class="t-word" onclick="jumpFromTranscript(1.0)">back</span>
+            <span class="t-word" onclick="jumpFromTranscript(1.4)">to</span>
+            <span class="t-word" onclick="jumpFromTranscript(1.7)">the</span>
+            <span class="t-word" onclick="jumpFromTranscript(2.0)">workshop.</span>
+            <span class="t-word filler" title="Filler word detected (0.42s)">um,</span>
+            <span class="t-word" onclick="jumpFromTranscript(2.8)">When</span>
+            <span class="t-word" onclick="jumpFromTranscript(3.1)">you</span>
+            <span class="t-word" onclick="jumpFromTranscript(3.4)">shape</span>
+            <span class="t-word" onclick="jumpFromTranscript(3.8)">aged</span>
+            <span class="t-word" onclick="jumpFromTranscript(4.2)">hinoki</span>
+            <span class="t-word" onclick="jumpFromTranscript(4.6)">cedar,</span>
+            <span class="t-word filler" title="Filler word detected (0.38s)">uh,</span>
+            <span class="t-word" onclick="jumpFromTranscript(5.3)">every</span>
+            <span class="t-word" onclick="jumpFromTranscript(5.7)">chisel</span>
+            <span class="t-word" onclick="jumpFromTranscript(6.1)">stroke</span>
+            <span class="t-word" onclick="jumpFromTranscript(6.5)">shapes</span>
+            <span class="t-word" onclick="jumpFromTranscript(7.0)">forty</span>
+            <span class="t-word" onclick="jumpFromTranscript(7.4)">years</span>
+            <span class="t-word" onclick="jumpFromTranscript(7.8)">of</span>
+            <span class="t-word" onclick="jumpFromTranscript(8.1)">patience.</span>
+            <span class="t-word filler" title="Filler word detected (0.31s)">like,</span>
+            <span class="t-word" onclick="jumpFromTranscript(9.0)">The</span>
+            <span class="t-word" onclick="jumpFromTranscript(9.3)">grain</span>
+            <span class="t-word" onclick="jumpFromTranscript(9.7)">tells</span>
+            <span class="t-word" onclick="jumpFromTranscript(10.1)">you</span>
+            <span class="t-word" onclick="jumpFromTranscript(10.5)">where</span>
+            <span class="t-word" onclick="jumpFromTranscript(10.9)">to</span>
+            <span class="t-word" onclick="jumpFromTranscript(11.2)">pause</span>
+            <span class="t-word filler" title="Filler word detected (0.29s)">you know,</span>
+            <span class="t-word" onclick="jumpFromTranscript(12.0)">and</span>
+            <span class="t-word" onclick="jumpFromTranscript(12.3)">where</span>
+            <span class="t-word" onclick="jumpFromTranscript(12.7)">to</span>
+            <span class="t-word" onclick="jumpFromTranscript(13.1)">let</span>
+            <span class="t-word" onclick="jumpFromTranscript(13.5)">the</span>
+            <span class="t-word" onclick="jumpFromTranscript(13.8)">light</span>
+            <span class="t-word" onclick="jumpFromTranscript(14.2)">settle.</span>
+          </div>
+
+          <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;font-size:0.76rem;color:var(--ink-secondary);">
+            <span>Click any word to jump playhead to exact frame.</span>
+            <span id="saved-time-badge" style="font-family:var(--font-mono);color:var(--jade);font-weight:600;">0.00s saved</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================
+         PAGE 3: STYLE DNA ANALYZER
+         ======================================================= -->
+    <section id="page-style" class="page-view subpage-grid">
+      <div class="page-hero-bar">
+        <div>
+          <h1>Creator Style DNA & Pacing Telemetry</h1>
+          <p>Extracted rhythm, average shot length (ASL), and color harmony profile from your reference master.</p>
+        </div>
+        <button class="btn btn-blend" onclick="applyStyleProfileToTimeline()">
+          Clone Style DNA onto Sequence
+        </button>
+      </div>
+
+      <div class="dna-metrics-row">
+        <div class="metric-tile">
+          <div class="m-label">Avg Shot Length</div>
+          <div class="m-val" id="dna-asl">4.2s</div>
+          <div class="m-sub">Matches Documentary Essay</div>
+        </div>
+        <div class="metric-tile">
+          <div class="m-label">Cuts Per Minute</div>
+          <div class="m-val" id="dna-cpm">14.2</div>
+          <div class="m-sub">+18% tighter in hook</div>
+        </div>
+        <div class="metric-tile">
+          <div class="m-label">B-Roll Coverage</div>
+          <div class="m-val" id="dna-broll">46%</div>
+          <div class="m-sub">L-Cut / J-Cut transitions</div>
+        </div>
+        <div class="metric-tile">
+          <div class="m-label">Palette Signature</div>
+          <div class="m-val" style="font-size:1.3rem;padding-top:6px;">Warm Terracotta</div>
+          <div class="m-sub">High midtone contrast</div>
+        </div>
+      </div>
+
+      <div class="two-col-cards">
+        <div class="card-surface">
+          <div class="card-header-row">
+            <div class="card-title">Temporal Energy & Pacing Curve (0s – 24s)</div>
+            <select class="lut-select" onchange="switchStylePreset(this.value)">
+              <option value="essay">Reference: Poetic Craft Essay</option>
+              <option value="fast">Reference: High-Retention Reel</option>
+              <option value="cinema">Reference: Slow Cinema Study</option>
+            </select>
+          </div>
+          <div class="pacing-chart-bars" id="pacing-bars-container">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+
+        <div class="card-surface">
+          <div class="card-header-row">
+            <div class="card-title">Extracted Color & Transition Rules</div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:12px;font-size:0.83rem;">
+            <div style="padding:12px;background:var(--bg-canvas);border-radius:10px;border:1px solid var(--border-hairline);">
+              <strong>1. J-Cut Audio Lead (0.65s)</strong>
+              <p style="color:var(--ink-secondary);margin-top:4px;">Incoming workshop ambience precedes visual cut by 16 frames to smooth scene transitions.</p>
+            </div>
+            <div style="padding:12px;background:var(--bg-canvas);border-radius:10px;border:1px solid var(--border-hairline);">
+              <strong>2. Focal Punch-In on Emotional Nouns</strong>
+              <p style="color:var(--ink-secondary);margin-top:4px;">112% scale push triggered automatically on emphasized dialogue keywords.</p>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:4px;">
+              <div style="flex:1;height:28px;border-radius:7px;background:#D94E34;" title="Vermilion #D94E34"></div>
+              <div style="flex:1;height:28px;border-radius:7px;background:#E59A24;" title="Marigold #E59A24"></div>
+              <div style="flex:1;height:28px;border-radius:7px;background:#1F7A6E;" title="Jade #1F7A6E"></div>
+              <div style="flex:1;height:28px;border-radius:7px;background:#2B59C3;" title="Cobalt #2B59C3"></div>
+              <div style="flex:1;height:28px;border-radius:7px;background:#FAF8F5;border:1px solid var(--border-strong);" title="Off-White #FAF8F5"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================
+         PAGE 4: AI CUT PLANNER & REVIEWER QA
+         ======================================================= -->
+    <section id="page-planner" class="page-view subpage-grid">
+      <div class="page-hero-bar">
+        <div>
+          <h1>AI Cut Planner & Continuity Reviewer</h1>
+          <p>Generate structured Edit Decision Lists (EDL) from creative prompts and run automated safeguard checks.</p>
+        </div>
+        <button class="btn btn-primary" onclick="syncEdlToTimeline()">
+          Push EDL to Studio Timeline
+        </button>
+      </div>
+
+      <div class="two-col-cards">
+        <!-- AI EDL Planner -->
+        <div class="card-surface">
+          <div class="card-header-row">
+            <div class="card-title">Autonomous EDL Generator</div>
+            <span class="tag-chip" style="background:var(--jade-soft);color:var(--jade);">4 Cuts Planned</span>
+          </div>
+
+          <div class="rag-search-bar">
+            <input type="text" id="planner-prompt-input" value="Assemble a soulful 20s teaser opening with workshop mist, chisel macro, and master dialogue." />
+            <button class="btn btn-blend" onclick="regenerateEdlPlan()">Re-Plan</button>
+          </div>
+
+          <table class="edl-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Timecode</th>
+                <th>Track</th>
+                <th>Clip & Creative Rationale</th>
+              </tr>
+            </thead>
+            <tbody id="edl-table-body">
+              <!-- Populated by JS -->
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Automated Reviewer Safeguards -->
+        <div class="card-surface">
+          <div class="card-header-row">
+            <div class="card-title">Reviewer Safeguards & QA Audit</div>
+            <span id="qa-score-pill" class="tag-chip" style="background:var(--marigold-soft);color:#8A5808;">92 / 100 Score</span>
+          </div>
+
+          <div id="qa-audit-list">
+            <div class="audit-item" id="audit-1">
+              <div>
+                <strong style="font-size:0.83rem;">Audio Loudness Peak (-11.4 LUFS)</strong>
+                <p style="font-size:0.76rem;color:var(--ink-secondary);margin-top:3px;">Music stem A2 overlaps dialogue on Cut #02 above -14 LUFS target.</p>
+              </div>
+              <button class="btn btn-ghost" style="padding:5px 10px;font-size:0.74rem;" onclick="fixAuditIssue('audit-1', this)">Auto-Duck</button>
+            </div>
+
+            <div class="audit-item" id="audit-2">
+              <div>
+                <strong style="font-size:0.83rem;">Jump-Cut Continuity Check</strong>
+                <p style="font-size:0.76rem;color:var(--ink-secondary);margin-top:3px;">12% punch-in recommended between 00:08 and 00:09 to mask trim.</p>
+              </div>
+              <button class="btn btn-ghost" style="padding:5px 10px;font-size:0.74rem;" onclick="fixAuditIssue('audit-2', this)">Apply Scale</button>
+            </div>
+
+            <div class="audit-item fixed">
+              <div>
+                <strong style="font-size:0.83rem;">Color Gamut & Safe Margins</strong>
+                <p style="font-size:0.76rem;color:var(--ink-secondary);margin-top:3px;">Rec.709 broadcast limits and 9:16 title safe bounds verified.</p>
+              </div>
+              <span class="tag-chip" style="background:#fff;color:var(--jade);">Passed</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- =========================================================
+       RENDER / EXPORT MODAL
+       ========================================================= -->
+  <div class="modal-backdrop" id="export-modal">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <h3 style="font-family:var(--font-display);font-size:1.3rem;">Render Master Sequence</h3>
+        <button class="btn btn-ghost" style="padding:4px 9px;" onclick="closeExportModal()">✕</button>
+      </div>
+      <p style="font-size:0.83rem;color:var(--ink-secondary);margin-bottom:16px;">
+        Export your CutSense AI timeline with baked LUTs, ducked audio stems, and burned-in captions.
+      </p>
+      <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:18px;">
+        <label style="font-size:0.78rem;font-weight:600;">Format Preset</label>
+        <select class="inspector-input">
+          <option>MP4 (H.264) · 4K UHD 24fps · High Bitrate</option>
+          <option>Apple ProRes 422 HQ · Master Archival</option>
+          <option>OTIO / XML Timeline + Stems Bundle</option>
+        </select>
+      </div>
+      <div id="render-progress-wrap" style="display:none;margin-bottom:16px;">
+        <div style="display:flex;justify-content:space-between;font-size:0.75rem;margin-bottom:5px;">
+          <span>Compositing frames & mixing audio...</span>
+          <span id="render-pct">0%</span>
+        </div>
+        <div style="height:6px;background:var(--bg-surface-3);border-radius:999px;overflow:hidden;">
+          <div id="render-bar" style="height:100%;width:0%;background:var(--blend-gradient);transition:width 0.2s;"></div>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+        <button class="btn btn-ghost" onclick="closeExportModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="startMasterRender()">Start Render</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="studio-toast">
+    <span style="width:8px;height:8px;border-radius:50%;background:#E59A24;"></span>
+    <span id="toast-msg">Action applied</span>
+  </div>
+
+  <script>
+    /* =========================================================
+       2.0-SECOND FOREPLAY SPLASH CONTROLLER
+       ========================================================= */
+    function runIntroSplash() {
+      const splash = document.getElementById('intro-splash');
+      splash.classList.remove('curtain-up');
+      // Re-trigger loader animation
+      const fill = splash.querySelector('.splash-loader-fill');
+      fill.style.animation = 'none';
+      fill.offsetHeight;
+      fill.style.animation = 'loadFill 1.85s cubic-bezier(0.4, 0, 0.2, 1) forwards';
+
+      setTimeout(() => {
+        splash.classList.add('curtain-up');
+      }, 2000);
+    }
+
+    function replayIntro() {
+      runIntroSplash();
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      runIntroSplash();
+      initAppData();
+    });
+
+    /* =========================================================
+       APPLICATION STATE & SAMPLE DATA
+       ========================================================= */
+    const PX_PER_SEC = 55;
+    const TOTAL_DURATION = 22; // seconds
+
+    let state = {
+      currentTime: 0,
+      isPlaying: false,
+      selectedClipId: 'c1',
+      activeLut: 'natural',
+      safeZones: false,
+      uploadedVideoUrl: null,
+      clips: [
+        { id: 'c1', track: 'V1', name: 'A-Roll: Master Artisan Intro', start: 0.0, duration: 6.5, color: '#D94E34', desc: 'Warm sunlight across cedar workbench; emotional opening hook.' },
+        { id: 'c2', track: 'V1', name: 'A-Roll: Philosophy of Grain', start: 6.5, duration: 7.0, color: '#C44229', desc: 'Medium close-up portrait; crisp dialogue cadence.' },
+        { id: 'c3', track: 'V1', name: 'A-Roll: Lantern Dusk Closing', start: 13.5, duration: 6.5, color: '#B33922', desc: 'Golden hour silhouette; reflective closing statement.' },
+        { id: 'c4', track: 'V2', name: 'B-Roll: Chisel Macro Shavings', start: 2.2, duration: 3.4, color: '#E59A24', desc: '120fps slow-motion cedar curls lifting off blade.' },
+        { id: 'c5', track: 'V2', name: 'B-Roll: Kyoto Morning Mist', start: 9.0, duration: 3.8, color: '#D48817', desc: 'Wide establishing temple roofline through morning fog.' },
+        { id: 'c6', track: 'A1', name: 'Dialogue_Clean_48kHz.wav', start: 0.0, duration: 20.0, color: '#1F7A6E', desc: 'Normalized dialogue stem (-14 LUFS).' },
+        { id: 'c7', track: 'A2', name: 'Koto_Strings_Ambient.wav', start: 0.0, duration: 20.0, color: '#2B59C3', desc: 'Traditional koto motif blended with warm analog pad.' }
+      ],
+      mediaBin: [
+        { id: 'm1', name: 'A001_Artisan_Intro.mp4', dur: '00:06.5', tag: 'A-Roll', bg: 'linear-gradient(135deg,#D94E34,#E59A24)' },
+        { id: 'm2', name: 'B004_Chisel_Macro_120fps.mp4', dur: '00:03.4', tag: 'B-Roll', bg: 'linear-gradient(135deg,#E59A24,#F2C94C)' },
+        { id: 'm3', name: 'A002_Philosophy_Grain.mp4', dur: '00:07.0', tag: 'A-Roll', bg: 'linear-gradient(135deg,#B33922,#D94E34)' },
+        { id: 'm4', name: 'B009_Kyoto_Mist_Drone.mp4', dur: '00:03.8', tag: 'B-Roll', bg: 'linear-gradient(135deg,#1F7A6E,#2B59C3)' },
+        { id: 'm5', name: 'SFX_Cedar_Plane_Foley.wav', dur: '00:04.2', tag: 'Foley', bg: 'linear-gradient(135deg,#1F7A6E,#56CCF2)' },
+        { id: 'm6', name: 'MUS_Koto_Heritage_Stem.wav', dur: '00:20.0', tag: 'Score', bg: 'linear-gradient(135deg,#2B59C3,#5B3E96)' }
+      ],
+      ragShots: [
+        { id: 'r1', time: 2.2, score: '96.4%', title: 'Chisel Macro Wood Shavings', tags: 'hands carving wood macro cedar chisel', grad: 'linear-gradient(135deg,#D94E34,#E59A24)' },
+        { id: 'r2', time: 9.0, score: '93.1%', title: 'Kyoto Temple Morning Mist', tags: 'golden hour mist temple wide drone', grad: 'linear-gradient(135deg,#1F7A6E,#2B59C3)' },
+        { id: 'r3', time: 0.5, score: '91.8%', title: 'Artisan Sunlit Workbench', tags: 'portrait craftsman workshop sunlight', grad: 'linear-gradient(135deg,#E59A24,#D94E34)' },
+        { id: 'r4', time: 14.0, score: '89.5%', title: 'Paper Lantern Dusk Glow', tags: 'lantern evening warm light reflection', grad: 'linear-gradient(135deg,#5B3E96,#D94E34)' }
+      ],
+      edlRows: [
+        { cut: '01', tc: '00:00:00 → 00:00:06', track: 'V1', text: 'A-Roll Intro — Establish artisan voice & warm studio light' },
+        { cut: '02', tc: '00:00:02 → 00:00:05', track: 'V2', text: 'B-Roll Chisel Macro — Visual proof on "shape aged hinoki"' },
+        { cut: '03', tc: '00:00:09 → 00:00:12', track: 'V2', text: 'B-Roll Kyoto Mist — Breathing room during pause' },
+        { cut: '04', tc: '00:00:13 → 00:00:20', track: 'V1', text: 'A-Roll Dusk Closing — Hold emotional final cadence' }
+      ]
+    };
+
+    function initAppData() {
+      renderMediaBin();
+      renderTimelineRuler();
+      renderTimelineClips();
+      renderRagShots(state.ragShots);
+      renderPacingChart([55, 78, 92, 68, 45, 84, 95, 72, 60, 88, 76, 52]);
+      renderEdlTable();
+      selectClip('c1');
+      startRenderLoop();
+    }
+
+    /* =========================================================
+       NAVIGATION & TOAST HELPERS
+       ========================================================= */
+    function switchPage(pageId) {
+      document.querySelectorAll('.page-view').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('page-' + pageId).classList.add('active');
+      document.querySelector(`.tab-btn[data-page="${pageId}"]`).classList.add('active');
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('studio-toast');
+      document.getElementById('toast-msg').textContent = msg;
+      toast.classList.add('show');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+    }
+
+    /* =========================================================
+       STUDIO MEDIA BIN & LOCAL FILE UPLOAD
+       ========================================================= */
+    function renderMediaBin() {
+      const container = document.getElementById('media-bin-list');
+      container.innerHTML = state.mediaBin.map(item => `
+        <div class="bin-clip-card" onclick="appendClipFromBin('${item.id}')">
+          <div class="bin-thumb" style="background:${item.bg};">${item.tag}</div>
+          <div class="bin-info">
+            <h4>${item.name}</h4>
+            <div class="bin-meta">
+              <span>${item.dur}</span>
+              <span>·</span>
+              <span style="color:var(--vermilion);font-weight:600;">+ Add</span>
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function appendClipFromBin(binId) {
+      const item = state.mediaBin.find(m => m.id === binId);
+      if (!item) return;
+      const newClip = {
+        id: 'c_' + Date.now(),
+        track: item.tag === 'B-Roll' ? 'V2' : (item.tag === 'Score' ? 'A2' : 'V1'),
+        name: item.name,
+        start: Math.min(state.currentTime, 16),
+        duration: 3.5,
+        color: '#D94E34',
+        desc: 'Inserted from Indexed Media Bin.'
+      };
+      state.clips.push(newClip);
+      renderTimelineClips();
+      selectClip(newClip.id);
+      showToast(`Added "${item.name}" to ${newClip.track}`);
+    }
+
+    function handleLocalVideoUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      state.uploadedVideoUrl = url;
+      const videoEl = document.getElementById('uploaded-video-el');
+      const canvasEl = document.getElementById('preview-canvas');
+      videoEl.src = url;
+      videoEl.style.display = 'block';
+      canvasEl.style.display = 'none';
+      if (state.isPlaying) videoEl.play();
+      showToast(`Loaded "${file.name}" into Program Monitor`);
+    }
+
+    /* =========================================================
+       PROGRAM MONITOR & PROCEDURAL CANVAS RENDERER
+       ========================================================= */
+    function setAspectRatio(ratio, btn) {
+      document.querySelectorAll('.aspect-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const frame = document.getElementById('video-frame-box');
+      frame.classList.remove('ratio-9-16', 'ratio-1-1');
+      if (ratio === '9:16') frame.classList.add('ratio-9-16');
+      if (ratio === '1:1') frame.classList.add('ratio-1-1');
+      showToast(`Monitor Aspect Ratio: ${ratio}`);
+    }
+
+    function toggleSafeZones() {
+      state.safeZones = !state.safeZones;
+      document.getElementById('safe-zone-box').classList.toggle('visible', state.safeZones);
+    }
+
+    function changeColorLUT(lut) {
+      state.activeLut = lut;
+      showToast(`Applied Color LUT: ${lut.toUpperCase()}`);
+    }
+
+    function startRenderLoop() {
+      const canvas = document.getElementById('preview-canvas');
+      const ctx = canvas.getContext('2d');
+      let lastTs = performance.now();
+
+      function tick(now) {
+        const dt = (now - lastTs) / 1000;
+        lastTs = now;
+
+        if (state.isPlaying) {
+          state.currentTime += dt;
+          if (state.currentTime > TOTAL_DURATION) {
+            state.currentTime = 0;
+          }
+          updatePlayheadUI();
+        }
+
+        drawProceduralScene(ctx, canvas.width, canvas.height, state.currentTime);
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    }
+
+    function drawProceduralScene(ctx, w, h, t) {
+      // Choose palette by active LUT
+      const palettes = {
+        natural: ['#231F1D', '#D94E34', '#E59A24', '#FAF8F5'],
+        terracotta: ['#2B1814', '#E05A3A', '#F2A93B', '#FFF5EB'],
+        celadon: ['#132624', '#1F7A6E', '#6FCF97', '#EDF7F5'],
+        cobalt: ['#121B33', '#2B59C3', '#5B3E96', '#EEF3FF']
+      };
+      const pal = palettes[state.activeLut] || palettes.natural;
+
+      // Background rich gradient
+      const bgGrad = ctx.createLinearGradient(0, 0, w, h);
+      bgGrad.addColorStop(0, pal[0]);
+      bgGrad.addColorStop(1, '#141312');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Determine active V2 or V1 clip at time t
+      const activeV2 = state.clips.find(c => c.track === 'V2' && t >= c.start && t <= c.start + c.duration);
+      const activeV1 = state.clips.find(c => c.track === 'V1' && t >= c.start && t <= c.start + c.duration);
+      const activeClip = activeV2 || activeV1;
+
+      // Kinetic artistic light waves representing the video frame
+      ctx.save();
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        const radius = 120 + i * 55 + Math.sin(t * 1.8 + i) * 18;
+        const cx = w * 0.5 + Math.cos(t * 0.9 + i * 1.4) * 140;
+        const cy = h * 0.46 + Math.sin(t * 1.1 + i) * 55;
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fillStyle = i % 2 === 0 ? pal[1] + '26' : pal[2] + '22';
+        ctx.fill();
+      }
+
+      // Traditional Japanese / Architectural Horizon Lines
+      ctx.strokeStyle = 'rgba(250, 248, 245, 0.14)';
+      ctx.lineWidth = 1.5;
+      for (let y = 90; y < h; y += 90) {
+        ctx.beginPath();
+        ctx.moveTo(60, y);
+        ctx.lineTo(w - 60, y);
+        ctx.stroke();
+      }
+
+      // Active Clip Telemetry Pill inside Monitor
+      ctx.fillStyle = 'rgba(24, 23, 21, 0.72)';
+      ctx.fillRect(28, 24, 340, 34);
+      ctx.fillStyle = pal[2];
+      ctx.fillRect(28, 24, 5, 34);
+
+      ctx.fillStyle = '#FAF8F5';
+      ctx.font = '600 13px Inter, sans-serif';
+      ctx.fillText(activeClip ? `[${activeClip.track}] ${activeClip.name}` : 'Empty Gap — Black Frame', 44, 46);
+      ctx.restore();
+
+      // Update dynamic caption text based on time
+      const capBox = document.getElementById('dynamic-caption-box');
+      if (t < 6.5) {
+        capBox.innerHTML = `"Welcome back — every chisel stroke shapes <span class='highlight-word'>forty years</span> of patience."`;
+      } else if (t < 13.5) {
+        capBox.innerHTML = `"The cedar grain tells you <span class='highlight-word'>where to pause</span> and let the light settle."`;
+      } else {
+        capBox.innerHTML = `"Craft is never rushed; it is <span class='highlight-word'>listened into</span> existence."`;
+      }
+    }
+
+    /* =========================================================
+       PLAYBACK & TIMELINE SCRUBBING
+       ========================================================= */
+    function togglePlayback() {
+      state.isPlaying = !state.isPlaying;
+      const icon = document.getElementById('play-icon-svg');
+      const videoEl = document.getElementById('uploaded-video-el');
+
+      if (state.isPlaying) {
+        icon.innerHTML = '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
+        if (state.uploadedVideoUrl) videoEl.play();
+      } else {
+        icon.innerHTML = '<polygon points="5 3 19 12 5 21 5 3"/>';
+        if (state.uploadedVideoUrl) videoEl.pause();
+      }
+    }
+
+    function seekToSeconds(sec) {
+      state.currentTime = Math.max(0, Math.min(TOTAL_DURATION, sec));
+      const videoEl = document.getElementById('uploaded-video-el');
+      if (state.uploadedVideoUrl && videoEl.duration) {
+        videoEl.currentTime = state.currentTime % videoEl.duration;
+      }
+      updatePlayheadUI();
+    }
+
+    function stepPlayhead(delta) {
+      seekToSeconds(state.currentTime + delta);
+    }
+
+    function updatePlayheadUI() {
+      const px = state.currentTime * PX_PER_SEC;
+      document.getElementById('timeline-playhead').style.left = px + 'px';
+
+      // Format HH:MM:SS:FF
+      const mins = Math.floor(state.currentTime / 60);
+      const secs = Math.floor(state.currentTime % 60);
+      const frames = Math.floor((state.currentTime % 1) * 24);
+      const pad = n => String(n).padStart(2, '0');
+      document.getElementById('timecode-readout').textContent = `00:${pad(mins)}:${pad(secs)}:${pad(frames)}`;
+    }
+
+    function renderTimelineRuler() {
+      const ruler = document.getElementById('timeline-ruler');
+      let html = '';
+      for (let s = 0; s <= TOTAL_DURATION; s++) {
+        html += `<div class="ruler-tick" style="left:${s * PX_PER_SEC}px;">00:${String(s).padStart(2, '0')}</div>`;
+      }
+      ruler.innerHTML = html;
+    }
+
+    function handleRulerClick(e) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const clickX = e.clientX - rect.left;
+      seekToSeconds(clickX / PX_PER_SEC);
+    }
+
+    function renderTimelineClips() {
+      ['V2', 'V1', 'A1', 'A2'].forEach(track => {
+        const lane = document.getElementById('lane-' + track);
+        const trackClips = state.clips.filter(c => c.track === track);
+        lane.innerHTML = trackClips.map(c => {
+          const left = c.start * PX_PER_SEC;
+          const width = Math.max(28, c.duration * PX_PER_SEC);
+          const selClass = c.id === state.selectedClipId ? 'selected' : '';
+          const trackClass = 'clip-' + track.toLowerCase();
+          return `
+            <div class="timeline-clip ${trackClass} ${selClass}"
+                 style="left:${left}px;width:${width}px;"
+                 onclick="selectClip('${c.id}')">
+              <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${c.name}</span>
+              <span style="font-family:var(--font-mono);font-size:0.65rem;opacity:0.75;">${c.duration.toFixed(1)}s</span>
+            </div>
+          `;
+        }).join('');
+      });
+    }
+
+    function selectClip(clipId) {
+      state.selectedClipId = clipId;
+      renderTimelineClips();
+      const clip = state.clips.find(c => c.id === clipId);
+      if (!clip) return;
+      document.getElementById('insp-track-tag').textContent = clip.track;
+      document.getElementById('insp-clip-name').value = clip.name;
+      document.getElementById('insp-ai-desc').textContent = clip.desc || 'Semantic segment indexed in CutSense Vector Store.';
+    }
+
+    function updateSelectedClipName(val) {
+      const clip = state.clips.find(c => c.id === state.selectedClipId);
+      if (clip) {
+        clip.name = val;
+        renderTimelineClips();
+      }
+    }
+
+    function updateInspectorVal(type, val) {
+      if (type === 'scale') document.getElementById('insp-scale-val').textContent = val + '%';
+      if (type === 'gain') document.getElementById('insp-gain-val').textContent = (val >= 0 ? '+' : '') + Number(val).toFixed(1) + ' dB';
+      if (type === 'speed') document.getElementById('insp-speed-val').textContent = (val / 100).toFixed(2) + 'x';
+    }
+
+    function applyAutoPunchIn() {
+      document.getElementById('insp-scale-slider').value = 112;
+      updateInspectorVal('scale', 112);
+      showToast('Applied 112% focal punch-in on selected clip');
+    }
+
+    /* =========================================================
+       TIMELINE EDITING OPERATIONS (RAZOR SPLIT, DELETE, DUCK)
+       ========================================================= */
+    function splitClipAtPlayhead() {
+      const t = state.currentTime;
+      const target = state.clips.find(c => c.id === state.selectedClipId && t > c.start + 0.2 && t < c.start + c.duration - 0.2)
+                  || state.clips.find(c => t > c.start + 0.2 && t < c.start + c.duration - 0.2);
+
+      if (!target) {
+        showToast('Move playhead inside a clip to Razor Split');
+        return;
+      }
+
+      const firstDur = t - target.start;
+      const secondDur = target.duration - firstDur;
+      target.duration = firstDur;
+
+      const rightHalf = {
+        ...target,
+        id: 'c_' + Date.now(),
+        name: target.name + ' (Part 2)',
+        start: t,
+        duration: secondDur
+      };
+      state.clips.push(rightHalf);
+      state.selectedClipId = rightHalf.id;
+      renderTimelineClips();
+      showToast(`Razor split at ${t.toFixed(2)}s`);
+    }
+
+    function deleteSelectedClip() {
+      const idx = state.clips.findIndex(c => c.id === state.selectedClipId);
+      if (idx === -1) return;
+      const removed = state.clips.splice(idx, 1)[0];
+      state.selectedClipId = state.clips[0] ? state.clips[0].id : null;
+      renderTimelineClips();
+      showToast(`Ripple deleted "${removed.name}"`);
+    }
+
+    function autoDuckAudio() {
+      showToast('Auto-ducked A2 Music stem by -9.5 dB under A1 Dialogue');
+    }
+
+    /* =========================================================
+       PAGE 2: MULTIMODAL RAG & TRANSCRIPT CLEANER
+       ========================================================= */
+    function renderRagShots(list) {
+      const grid = document.getElementById('rag-results-grid');
+      grid.innerHTML = list.map(s => `
+        <div class="rag-shot-card">
+          <div class="rag-shot-banner" style="background:${s.grad};">
+            <span class="similarity-badge">${s.score} match</span>
+            <span class="similarity-badge">00:${String(Math.floor(s.time)).padStart(2,'0')}</span>
+          </div>
+          <div class="rag-shot-body">
+            <strong style="font-size:0.82rem;display:block;margin-bottom:4px;">${s.title}</strong>
+            <p>${s.tags}</p>
+            <button class="btn btn-ghost" style="width:100%;padding:5px;font-size:0.74rem;" onclick="jumpToShotFromRag(${s.time})">
+              Jump to Frame in Studio
+            </button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function filterRagShots(query) {
+      const q = query.trim().toLowerCase();
+      if (!q) {
+        renderRagShots(state.ragShots);
+        return;
+      }
+      const filtered = state.ragShots.filter(s =>
+        s.title.toLowerCase().includes(q) || s.tags.toLowerCase().includes(q)
+      );
+      renderRagShots(filtered.length ? filtered : state.ragShots);
+    }
+
+    function jumpToShotFromRag(sec) {
+      switchPage('studio');
+      seekToSeconds(sec);
+      showToast(`Jumped to semantic match at 00:${String(Math.floor(sec)).padStart(2, '0')}`);
+    }
+
+    function jumpFromTranscript(sec) {
+      switchPage('studio');
+      seekToSeconds(sec);
+    }
+
+    function removeFillerWords() {
+      const fillers = document.querySelectorAll('.t-word.filler');
+      if (!fillers.length) {
+        showToast('All filler words already trimmed');
+        return;
+      }
+      fillers.forEach(el => el.remove());
+      document.getElementById('saved-time-badge').textContent = '1.40s saved';
+      showToast('Removed 4 filler words & ripple-closed gaps');
+    }
+
+    /* =========================================================
+       PAGE 3: STYLE DNA ANALYZER
+       ========================================================= */
+    function renderPacingChart(values) {
+      const container = document.getElementById('pacing-bars-container');
+      container.innerHTML = values.map((v, i) => `
+        <div class="p-bar-col">
+          <div class="p-bar" style="height:${v}%;"></div>
+          <span style="font-family:var(--font-mono);font-size:0.65rem;color:var(--ink-muted);">${i * 2}s</span>
+        </div>
+      `).join('');
+    }
+
+    function switchStylePreset(preset) {
+      if (preset === 'essay') {
+        document.getElementById('dna-asl').textContent = '4.2s';
+        document.getElementById('dna-cpm').textContent = '14.2';
+        document.getElementById('dna-broll').textContent = '46%';
+        renderPacingChart([55, 78, 92, 68, 45, 84, 95, 72, 60, 88, 76, 52]);
+      } else if (preset === 'fast') {
+        document.getElementById('dna-asl').textContent = '1.9s';
+        document.getElementById('dna-cpm').textContent = '31.5';
+        document.getElementById('dna-broll').textContent = '68%';
+        renderPacingChart([94, 88, 96, 91, 85, 98, 90, 87, 95, 92, 89, 96]);
+      } else {
+        document.getElementById('dna-asl').textContent = '7.8s';
+        document.getElementById('dna-cpm').textContent = '7.6';
+        document.getElementById('dna-broll').textContent = '34%';
+        renderPacingChart([35, 42, 48, 38, 30, 52, 58, 44, 36, 40, 32, 28]);
+      }
+    }
+
+    function applyStyleProfileToTimeline() {
+      switchPage('studio');
+      changeColorLUT('terracotta');
+      showToast('Cloned Style DNA pacing & Terracotta LUT onto active timeline');
+    }
+
+    /* =========================================================
+       PAGE 4: AI CUT PLANNER & REVIEWER QA
+       ========================================================= */
+    function renderEdlTable() {
+      const tbody = document.getElementById('edl-table-body');
+      tbody.innerHTML = state.edlRows.map(r => `
+        <tr>
+          <td style="font-family:var(--font-mono);font-weight:700;">${r.cut}</td>
+          <td style="font-family:var(--font-mono);font-size:0.75rem;">${r.tc}</td>
+          <td><span class="tag-chip" style="background:var(--vermilion-soft);color:var(--vermilion);">${r.track}</span></td>
+          <td>${r.text}</td>
+        </tr>
+      `).join('');
+    }
+
+    function regenerateEdlPlan() {
+      state.edlRows.reverse();
+      renderEdlTable();
+      showToast('AI Planner synthesized updated Edit Decision List');
+    }
+
+    function syncEdlToTimeline() {
+      switchPage('studio');
+      showToast('Synced 4 EDL decisions onto Studio NLE tracks');
+    }
+
+    function fixAuditIssue(id, btn) {
+      const box = document.getElementById(id);
+      box.classList.add('fixed');
+      btn.outerHTML = `<span class="tag-chip" style="background:#fff;color:var(--jade);">Resolved</span>`;
+      document.getElementById('qa-score-pill').textContent = '100 / 100 Score';
+      document.getElementById('qa-score-pill').style.background = 'var(--jade-soft)';
+      document.getElementById('qa-score-pill').style.color = 'var(--jade)';
+      showToast('Safeguard auto-fix applied');
+    }
+
+    /* =========================================================
+       EXPORT MODAL CONTROLLER
+       ========================================================= */
+    function openExportModal() {
+      document.getElementById('export-modal').classList.add('open');
+    }
+
+    function closeExportModal() {
+      document.getElementById('export-modal').classList.remove('open');
+      document.getElementById('render-progress-wrap').style.display = 'none';
+    }
+
+    function startMasterRender() {
+      const wrap = document.getElementById('render-progress-wrap');
+      const bar = document.getElementById('render-bar');
+      const pct = document.getElementById('render-pct');
+      wrap.style.display = 'block';
+      let p = 0;
+      const iv = setInterval(() => {
+        p += 14;
+        if (p >= 100) {
+          p = 100;
+          clearInterval(iv);
+          bar.style.width = '100%';
+          pct.textContent = '100%';
+          setTimeout(() => {
+            closeExportModal();
+            showToast('Master render complete: CutSense_Master_4K.mp4');
+          }, 450);
+        } else {
+          bar.style.width = p + '%';
+          pct.textContent = p + '%';
+        }
+      }, 180);
+    }
+
+    // Spacebar Play/Pause shortcut when not typing in an input
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
+        e.preventDefault();
+        togglePlayback();
+      }
+    });
+  </script>
+</body>
+</html>

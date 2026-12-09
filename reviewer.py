@@ -9,7 +9,7 @@ import requests
 from rich.console import Console
 
 from config import Config
-from frame_extractor import extract_frames, cleanup_frames
+from frame_extractor import extract_frames, extract_frames_adaptive, cleanup_frames
 from models import FrameDescription, ReviewIssue, ReviewResult, VideoStyle
 from visual_analyzer import analyze_frames, format_timestamp
 
@@ -68,59 +68,86 @@ def _format_rendered_timeline(frame_descs: list[FrameDescription]) -> str:
 
 
 def _build_prompt(
-    script: str,
+    script: str | None,
     timeline_text: str,
     iteration: int,
     blank_beats: set[str] | None = None,
     style: VideoStyle | None = None,
+    skip_beats: set[str] | None = None,
 ) -> str:
     blank_note = ""
     if blank_beats:
         blank_note = f"""
 NOTE ON INTENTIONAL BLANK PLACEHOLDERS:
-The user explicitly chose to leave the following script sections as BLANK SCREEN PLACEHOLDERS because raw footage is not available:
+The user explicitly chose to leave the following sections as BLANK SCREEN PLACEHOLDERS because raw footage is not available:
 {', '.join(f"'{b}'" for b in blank_beats)}
 Do NOT penalize these intentional placeholders as critical missing_coverage errors; treat them as intentional compliant placeholders.
 """
 
+    skip_note = ""
+    if skip_beats:
+        skip_note = f"""
+NOTE ON OMITTED SECTIONS:
+The user chose to omit these sections from the edit: {', '.join(f"'{b}'" for b in skip_beats)}.
+Do NOT penalize their absence.
+"""
+
+    pacing_target = "3 to 8 seconds"
     style_note = ""
     if style:
+        asl = style.editing_metrics.get("average_shot_length_sec") if style.editing_metrics else None
+        if asl:
+            pacing_target = f"~{float(asl):.1f}s average shot length (per reference style)"
         style_note = f"""
 REFERENCE STYLE GUIDELINES:
 Target Editing Rhythm: {style.editing_rhythm.value if style.editing_rhythm else 'Standard'}
 Target Summary: {style.summary}
-Evaluate pacing with respect to these target style guidelines.
+Evaluate pacing and tonal flow with respect to these target style guidelines.
 """
 
-    return f"""You are a professional film supervisor and script compliance auditor.
-Your job is to strictly evaluate whether the rendered video adheres to the provided script in both chronological narrative sequence and content coverage.
+    has_script = bool(script and script.strip())
+    if has_script:
+        from ai_planner import _extract_script_beats
+        beats = _extract_script_beats(script or "")
+        active_beats = [
+            (bt, btxt) for bt, btxt in beats
+            if not (skip_beats and any(s.lower() in bt.lower() for s in skip_beats))
+        ]
+        beat_list = "\n".join(
+            f"   {idx}. {bt} — {btxt.splitlines()[0][:100]}"
+            for idx, (bt, btxt) in enumerate(active_beats, start=1)
+        )
+        return f"""You are a professional film supervisor and editorial compliance auditor.
+Your job is to objectively evaluate whether the rendered video adheres to the provided script/storyboard in chronological sequence, beat coverage, visual match, and pacing.
 
-ORIGINAL SCRIPT:
+SCRIPT / STORYBOARD:
 {script}
-{blank_note}
-{style_note}
+
+EXPECTED CHRONOLOGICAL BEATS ({len(active_beats)} sections):
+{beat_list}
+{blank_note}{skip_note}{style_note}
 RENDERED VIDEO TIMELINE (shot-by-shot from the rendered output):
 {timeline_text}
 
 EVALUATION RUBRIC & DEDUCTIONS:
 1. CHRONOLOGICAL ORDER (Weight: 35 points)
-   - The video MUST follow the script's chronological progression from Scene 1 to the final Credits card.
-   - If scenes occur out of order or jump backwards in the storyline, deduct 30-40 points and file an issue with issue_type: "order_error", severity: "critical".
-2. SCRIPT COVERAGE (Weight: 35 points)
-   - Every major scene/chapter described in the script MUST be represented in the video.
-   - For every missing scene (e.g., missing Prakash volunteer, missing digital GPS/command center, missing safety hub SOS, or missing title card), deduct 20-30 points and file an issue with issue_type: "missing_coverage", severity: "critical".
-   - EXCEPTION: Sections flagged as intentional blank placeholders above are compliant and should not be marked critical.
+   - The video MUST follow the script/storyboard progression from Beat 1 through the final beat in order.
+   - If sections occur out of order or jump backwards in the storyline, deduct 30-40 points and file an issue with issue_type: "order_error", severity: "critical".
+2. BEAT & SCRIPT COVERAGE (Weight: 35 points)
+   - Every active beat/scene listed above MUST be represented in the rendered timeline.
+   - For every missing major beat or section, deduct 20-30 points and file an issue with issue_type: "missing_coverage", severity: "critical".
+   - EXCEPTION: Sections flagged as intentional blank placeholders or omitted sections above are compliant and must not be marked critical.
 3. VISUAL MATCH & ACCURACY (Weight: 20 points)
-   - The visual content must faithfully depict what is described in the script for that scene.
+   - The visual content of each shot must align with what is described for that beat.
    - If footage is mismatched or irrelevant, deduct 15-20 points and file an issue with issue_type: "wrong_clip", severity: "critical" or "major".
-4. PACING & TRANSITIONS (Weight: 10 points)
-   - Shots should have sensible durations (3 to 8 seconds). Abrupt or lingering cuts are "bad_pacing" (severity "minor" or "major").
+4. PACING & STYLE ALIGNMENT (Weight: 10 points)
+   - Shots should have well-paced durations ({pacing_target}). Overly abrupt flashes or lingering static holds are "bad_pacing" (severity "minor" or "major").
 
 STRICT PASS/FAIL CRITERIA:
 - Maximum score is 100.
 - PASS THRESHOLD is 80 points.
 - If there is ANY "critical" severity issue (such as order_error, missing_coverage, or wrong_clip), the score CANNOT exceed 65, and passed MUST be false.
-- DO NOT default to a high score. Grade objectively based on actual compliance with the script.
+- Grade objectively based solely on the actual rendered timeline vs. the script/storyboard above.
 
 Return ONLY a valid JSON object matching this schema (do not include markdown ticks, no extra text):
 {{
@@ -131,11 +158,41 @@ Return ONLY a valid JSON object matching this schema (do not include markdown ti
       "issue_type": "order_error|missing_coverage|wrong_clip|bad_pacing",
       "severity": "critical|major|minor",
       "description": "<specific details of how the video failed compliance>",
-      "affected_script_section": "<exact scene name or number from the script>",
+      "affected_script_section": "<exact beat or scene name from the script>",
       "suggestion": "<actionable fix for the AI editor in the next iteration>"
     }}
   ],
-  "feedback_summary": "<concise summary of script compliance and main issues to fix>",
+  "feedback_summary": "<concise summary of compliance and main issues to fix>",
+  "iteration": {iteration}
+}}"""
+
+    # Pure scriptless flow review fallback (when no script or auto-beats were provided)
+    return f"""You are a senior film editor evaluating a scriptless / freeform assembly edit.
+{style_note}
+RENDERED VIDEO TIMELINE (shot-by-shot from the rendered output):
+{timeline_text}
+
+EVALUATION RUBRIC (100 points):
+1. OPENING HOOK & NARRATIVE FLOW (35 points): Strong opening shot, coherent progression, satisfying ending.
+2. VISUAL VARIETY & CONTINUITY (30 points): Good alternation of shot scales/angles; no redundant repetitive consecutive shots ("wrong_clip" if jarring).
+3. PACING & RHYTHM (25 points): Shot durations fit {pacing_target} without awkward stalls or micro-cuts ("bad_pacing").
+4. COMPLETENESS (10 points): No empty/corrupted segments ("missing_coverage" if timeline is empty).
+
+PASS THRESHOLD: 80 points with zero critical issues.
+Return ONLY valid JSON:
+{{
+  "score": <0-100>,
+  "passed": <true|false>,
+  "issues": [
+    {{
+      "issue_type": "order_error|missing_coverage|wrong_clip|bad_pacing",
+      "severity": "critical|major|minor",
+      "description": "<details>",
+      "affected_script_section": "<Shot number or range>",
+      "suggestion": "<actionable editorial fix>"
+    }}
+  ],
+  "feedback_summary": "<concise summary>",
   "iteration": {iteration}
 }}"""
 
@@ -234,14 +291,15 @@ def _parse_response(
 
 def review_video(
     rendered_video: str,
-    script: str,
+    script: str | None,
     iteration: int,
     model: str | None = None,
     fps: int | None = None,
     blank_beats: set[str] | None = None,
     style: VideoStyle | None = None,
+    skip_beats: set[str] | None = None,
 ) -> ReviewResult:
-    """Review rendered video against script using Ollama vision + LLM."""
+    """Review rendered video against script/storyboard (or freeform quality rubric) using Ollama vision + LLM."""
     cfg = Config()
     model = model or cfg.vision_model
 
@@ -264,13 +322,31 @@ def review_video(
     else:
         review_fps = fps
 
-    # Extract frames from rendered video
-    frames = extract_frames(rendered_video, fps=review_fps)
+    # Extract frames from rendered video (motion-adaptive by default for fast-cut coverage)
+    if fps is None and cfg.adaptive_fps:
+        try:
+            frames, _ = extract_frames_adaptive(
+                rendered_video,
+                min_fps=0.33,
+                max_fps=2.5,
+                max_frames=90,
+            )
+        except Exception:
+            frames = extract_frames(rendered_video, fps=review_fps)
+    else:
+        frames = extract_frames(rendered_video, fps=review_fps)
     frame_descs = analyze_frames(frames, model=model)
     cleanup_frames()
 
     timeline_text = _format_rendered_timeline(frame_descs)
-    prompt = _build_prompt(script, timeline_text, iteration, blank_beats=blank_beats, style=style)
+    prompt = _build_prompt(
+        script,
+        timeline_text,
+        iteration,
+        blank_beats=blank_beats,
+        style=style,
+        skip_beats=skip_beats,
+    )
 
     resp = requests.post(
         f"{cfg.ollama_url}/api/generate",

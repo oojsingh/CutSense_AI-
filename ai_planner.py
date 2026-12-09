@@ -70,7 +70,7 @@ def _extract_script_timecodes(script: str) -> dict:
         if not b:
             continue
         first_line = b.splitlines()[0].strip()
-        if re.match(r"(?i)^Scene\s+\d+", first_line):
+        if re.match(r"(?i)^(?:Scene|Beat)\s+\d+", first_line):
             m = tc_pattern.search(b)
             if m:
                 s_sec = _parse_tc(m.group(1))
@@ -241,19 +241,27 @@ def _keyword_fallback(
 
 
 def _extract_script_beats(script: str) -> list[tuple[str, str]]:
-    """Extract narrative beats or scenes from the screenplay/script."""
+    """Extract narrative beats or scenes from any screenplay, beat sheet, or free-form script."""
+    if not script or not script.strip():
+        return []
+
     lines = script.splitlines()
     beats: list[tuple[str, str]] = []
     current_title = ""
     current_lines: list[str] = []
 
+    heading_pat = re.compile(
+        r"^(?:Scene\s+\d+|Beat\s+\d+|Act\s+[IVX\d]+|Chapter\s+\d+|#{2,3}\s+.+|\d+[.)]\s+[A-Z].+)",
+        flags=re.IGNORECASE,
+    )
+
     for line in lines:
         stripped = line.strip()
-        if re.match(r"^(?:Scene\s+\d+|Act\s+[IVX\d]+|Chapter\s+\d+)", stripped, flags=re.IGNORECASE):
+        if heading_pat.match(stripped):
             if current_title:
                 beats.append((current_title, "\n".join(current_lines).strip() or current_title))
                 current_lines = []
-            current_title = stripped
+            current_title = stripped.lstrip("#").strip()
         elif stripped:
             current_lines.append(stripped)
 
@@ -265,6 +273,197 @@ def _extract_script_beats(script: str) -> list[tuple[str, str]]:
         beats = [(f"Beat {i+1}", chunk) for i, chunk in enumerate(chunks)] if chunks else [("Story", script)]
 
     return beats
+
+
+def _auto_beats_fallback(
+    scenes: list[VideoScene],
+    style: VideoStyle | None = None,
+    target_duration: float | None = None,
+    vibe: str | None = None,
+) -> dict:
+    """Deterministic story-arc beat builder when LLM auto-beat generation is unavailable."""
+    if not scenes:
+        return {"story_title": "Auto Edit", "narrative_arc": "Empty", "beats": []}
+
+    asl = 4.5
+    if style and style.editing_metrics and "average_shot_length_sec" in style.editing_metrics:
+        asl = max(2.0, min(8.0, float(style.editing_metrics["average_shot_length_sec"])))
+
+    # Order scenes into a clean arc: wide/establishing first, dialogue/energetic middle, calm/closing last
+    wide_kw = ("wide", "aerial", "establishing", "horizon", "sunrise", "dawn", "landscape", "crowd")
+    close_kw = ("close", "portrait", "face", "hand", "prayer", "calm", "peaceful", "sunset", "credits", "title")
+
+    opening: list[VideoScene] = []
+    middle: list[VideoScene] = []
+    closing: list[VideoScene] = []
+
+    for s in scenes:
+        desc_l = (s.visual_description or "").lower()
+        if any(k in desc_l for k in wide_kw) and len(opening) < max(1, len(scenes) // 4):
+            opening.append(s)
+        elif any(k in desc_l for k in close_kw) and s != scenes[0]:
+            closing.append(s)
+        else:
+            middle.append(s)
+
+    ordered = opening + middle + closing
+    if target_duration and target_duration > 0:
+        max_beats = max(2, int(round(target_duration / asl)))
+        ordered = ordered[:max_beats]
+    else:
+        ordered = ordered[:12]
+
+    beats = []
+    for idx, s in enumerate(ordered, start=1):
+        role = "Opening Hook" if idx == 1 else ("Closing Resolution" if idx == len(ordered) else "Story Progression")
+        clip_dur = max(2.0, min(asl, float(s.end_time - s.start_time)))
+        if target_duration and len(ordered) > 0:
+            clip_dur = max(2.0, min(float(s.end_time - s.start_time) or asl, target_duration / len(ordered)))
+        beats.append({
+            "beat_title": f"Beat {idx}: {role}",
+            "visual_intent": (s.visual_description or "Visual action").strip(),
+            "dialogue_cue": (s.dialogue or "").strip(),
+            "mood": s.mood or "neutral",
+            "target_duration": round(clip_dur, 1),
+        })
+
+    return {
+        "story_title": f"Auto-Assembled Story ({vibe})" if vibe else "Auto-Assembled Visual Story",
+        "narrative_arc": "Opening Hook -> Visual Development -> Resolution",
+        "beats": beats,
+    }
+
+
+def format_auto_beats_as_script(auto_data: dict) -> str:
+    """Convert synthesized auto-beats JSON into a clean structured script string."""
+    title = auto_data.get("story_title") or "Auto-Generated Storyboard"
+    arc = auto_data.get("narrative_arc") or ""
+    beats = auto_data.get("beats") or []
+
+    lines = [f"# {title}"]
+    if arc:
+        lines.append(f"Narrative Arc: {arc}")
+    lines.append("")
+
+    cursor = 0.0
+    for idx, b in enumerate(beats, start=1):
+        b_title = str(b.get("beat_title") or f"Beat {idx}").strip()
+        if not re.match(r"^(?:Scene|Beat|Chapter|Act)\s+\d+", b_title, flags=re.IGNORECASE):
+            b_title = f"Beat {idx}: {b_title}"
+        dur = max(1.5, float(b.get("target_duration") or 4.5))
+        end_t = cursor + dur
+        tc_start = f"{int(cursor // 60)}:{int(cursor % 60):02d}"
+        tc_end = f"{int(end_t // 60)}:{int(end_t % 60):02d}"
+        cursor = end_t
+
+        lines.append(b_title)
+        lines.append(f"Timecode: {tc_start} - {tc_end}")
+        if b.get("visual_intent"):
+            lines.append(f"Visual: {b['visual_intent']}")
+        if b.get("dialogue_cue"):
+            lines.append(f"Dialogue: \"{b['dialogue_cue']}\"")
+        if b.get("mood"):
+            lines.append(f"Mood: {b['mood']}")
+        lines.append("")
+
+    return "\n".join(lines).strip()
+
+
+def generate_auto_beats(
+    scenes: list[VideoScene],
+    model: str | None = None,
+    style: VideoStyle | None = None,
+    target_duration: float | None = None,
+    vibe: str | None = None,
+) -> tuple[str, dict]:
+    """Synthesize a narrative beat sheet & structured script directly from raw scenes (no user script needed)."""
+    cfg = Config()
+    model = model or cfg.llm_model
+    condensed = _summarize_scenes(scenes)[:MAX_SCENES_FOR_PROMPT]
+
+    console.print("✨ [bold cyan]Auto-Beat Mode: Synthesizing narrative beats from raw footage...[/bold cyan]")
+
+    scene_lines = []
+    for s in condensed:
+        desc = (s.visual_description or "").strip()
+        if len(desc) > 160:
+            desc = desc[:160].rsplit(" ", 1)[0] + "..."
+        line = f"  Scene {s.scene_id} [{os.path.basename(s.source_file)}] ({s.end_time - s.start_time:.1f}s, mood={s.mood or 'neutral'}): {desc}"
+        if s.dialogue:
+            line += f" | dialogue: \"{s.dialogue[:80]}\""
+        scene_lines.append(line)
+
+    style_block = f"\n{style.to_prompt_text()}\n" if style else ""
+    dur_note = f"Target total runtime: ~{target_duration:.0f} seconds." if target_duration else "Target total runtime: natural length suited to the best available footage (typically 30s to 90s)."
+    vibe_note = f"Desired tone / creative direction: {vibe}." if vibe else "Choose the strongest, most cohesive narrative tone supported by the footage."
+
+    prompt = f"""You are an experienced film editor and story producer.
+The user provided raw video clips WITHOUT a written script. Your job is to inspect all available visual scenes and spoken dialogue, discover the best story hidden in the footage, and organize it into a compelling, ordered beat sheet.
+
+AVAILABLE RAW SCENES:
+{chr(10).join(scene_lines)}
+{style_block}
+CREATIVE BRIEF:
+- {dur_note}
+- {vibe_note}
+- Structure the story with a clear Opening Hook, escalating Middle Beats, Climax, and Closing Resolution.
+- Every beat must map cleanly to real visual content or dialogue present in the raw scenes above.
+- Avoid redundant consecutive shots; alternate framing/locations/moods for visual momentum.
+
+Return ONLY a valid JSON object matching this exact schema:
+{{
+  "story_title": "<short compelling title for this edit>",
+  "narrative_arc": "<e.g. Visual Hook -> Context -> Climax -> Quiet Resolution>",
+  "beats": [
+    {{
+      "beat_title": "Beat 1: <concise beat name>",
+      "visual_intent": "<what happens visually and which scene elements to feature>",
+      "dialogue_cue": "<relevant spoken phrase if any, else empty string>",
+      "mood": "<mood keyword>",
+      "target_duration": <float seconds, e.g. 4.5>
+    }}
+  ]
+}}"""
+
+    auto_data: dict | None = None
+    try:
+        resp = requests.post(
+            f"{cfg.ollama_url}/api/generate",
+            json={
+                "model": model,
+                "prompt": prompt,
+                "format": "json",
+                "think": False,
+                "stream": False,
+                "options": {
+                    "num_ctx": 8192,
+                    "num_predict": 3072,
+                    "temperature": 0.3,
+                },
+            },
+            timeout=150,
+        )
+        if resp.status_code == 200:
+            raw = resp.json().get("response", "").strip()
+            raw = re.sub(r"<think>[\s\S]*?</think>", "", raw, flags=re.IGNORECASE).strip()
+            raw = re.sub(r"^```(?:json)?\s*", "", raw)
+            raw = re.sub(r"\s*```$", "", raw)
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                m = re.search(r"\{[\s\S]*\}", raw)
+                parsed = json.loads(m.group(0)) if m else None
+            if isinstance(parsed, dict) and isinstance(parsed.get("beats"), list) and parsed["beats"]:
+                auto_data = parsed
+    except Exception as e:
+        console.print(f"   [yellow]⚠ Auto-beat LLM synthesis warning ({e}), using deterministic arc builder[/yellow]")
+
+    if not auto_data:
+        auto_data = _auto_beats_fallback(condensed or scenes, style=style, target_duration=target_duration, vibe=vibe)
+
+    generated_script = format_auto_beats_as_script(auto_data)
+    console.print(f"   🎬 Synthesized {len(auto_data.get('beats', []))} narrative beats: [bold]{auto_data.get('story_title', 'Auto Story')}[/bold]")
+    return generated_script, auto_data
 
 
 def _build_prompt(
@@ -329,14 +528,18 @@ CRITICAL COMPLIANCE FIXES REQUIRED FROM PREVIOUS REVIEW (iteration {iteration - 
 {feedback}
 
 YOU MUST EXPLICITLY RESOLVE EVERY ISSUE LISTED ABOVE:
-- Re-order the instructions so that the narrative follows the script's chronological progression from Scene 1 through Scene 10.
-- If any script scene was flagged as missing or having wrong coverage, select the correct available footage for it.
-- Ensure transitions between scenes are smooth and logical.
+- Re-order the instructions so that the narrative strictly follows the script beats in chronological order from start to finish.
+- If any beat/section was flagged as missing or having wrong coverage, select the most accurate available footage for it.
+- Adjust shot durations and cut points to resolve any pacing or continuity issues.
 """
 
     tc_info = _extract_script_timecodes(script)
     timecode_section = ""
-    pacing_rule = "3. PACING: Keep each shot concise and natural, typically 3.5 to 8.0 seconds."
+    if style and style.editing_metrics and "average_shot_length_sec" in style.editing_metrics:
+        target_asl = float(style.editing_metrics["average_shot_length_sec"])
+        pacing_rule = f"3. PACING: Target ~{target_asl:.1f}s average shot length to match the reference style profile."
+    else:
+        pacing_rule = "3. PACING: Keep each shot concise and natural, typically 3.5 to 8.0 seconds."
 
     if tc_info["has_timecodes"]:
         total_sec = tc_info["total_target_seconds"]
@@ -347,20 +550,28 @@ YOU MUST EXPLICITLY RESOLVE EVERY ISSUE LISTED ABOVE:
         timecode_section = f"""
 TIMECODE SPECIFICATIONS (Detected from Script):
 Target Total Video Duration: {total_sec:.0f} seconds ({total_sec / 60:.1f} minutes)
-The script specifies explicit timecode intervals for each scene. Your edit plan MUST match these timecode durations!
-For each scene, construct a sequence of complementary shots or utilize sufficient source clip duration to fulfill the scene's target timecode duration (for example, a 20-second scene should use two 10-second shots or three 6-7s shots).
-Do NOT compress a 15-30 second scene into a single 4-5 second cut!
+The script specifies explicit timecode intervals for each section. Your edit plan MUST match these durations!
+For longer sections, construct a sequence of complementary shots from the available footage rather than compressing a 15-30s beat into a single short cut.
 
 Scene Targets:
 {targets_str}
 """
         pacing_rule = f"""3. PACING & TOTAL DURATION:
-   - The total edit plan must reach the script's target duration of ~{total_sec:.0f}s ({total_sec/60:.1f} minutes).
-   - Fulfill each scene's target duration using multi-shot sequences (e.g. 5.0 to 10.0 seconds per shot).
-   - Only use real, provided footage from the available scenes."""
+   - Aim for the script's target total duration of ~{total_sec:.0f}s ({total_sec/60:.1f} minutes).
+   - Fulfill each section's target duration using well-paced shot sequences."""
 
-    return f"""You are a documentary film editor.
-Your task is to cut the raw footage into an edit plan that STRICTLY follows the chronological sequence of the user's script from Scene 1 to the final Credits.
+    beats = _extract_script_beats(script)
+    active_beats = [
+        (bt, btxt) for bt, btxt in beats
+        if not (skip_beats and any(s.lower() in bt.lower() for s in skip_beats))
+    ]
+    beat_checklist = "\n".join(
+        f"   {idx}. {bt} — {btxt.splitlines()[0][:110]}"
+        for idx, (bt, btxt) in enumerate(active_beats, start=1)
+    ) or "   1. Full Story"
+
+    return f"""You are an expert film and documentary video editor.
+Your task is to assemble raw footage into an Edit Decision List (EDL) that STRICTLY follows the chronological sequence and narrative intent of the script below.
 
 AVAILABLE SCENES (source footage):
 {scenes_text}
@@ -369,42 +580,32 @@ AVAILABLE SCENES (source footage):
 {skip_section}
 {timecode_section}
 {style_section}
-USER SCRIPT:
+USER SCRIPT / STORYBOARD:
 {script}
 {feedback_section}
 
-STRICT SEQUENCE & PACING RULES:
-1. Follow the script's chronological story step-by-step from beginning to end:
-   - Scene 1 (The Sacred Walk) -> Wide procession of pilgrims marching at dawn (1.mp4) + Close-up of pilgrim chanting with devotion (2.mp4)
-   - Scene 2 (Congestion & Gaps) -> Dense moving crowds / congestion (3.mp4) + Ambulance pinned in traffic (4.mp4)
-   - Scene 3 (Meet Prakash) -> Prakash coordinator in bright yellow safety vest with badge (6.mp4)
-   - Scene 4 (Dynamic Mobility) -> Digital map interface showing GPS crowd tracking (5.mp4) + Police traffic command center (8.mp4)
-   - Scene 5 (Immediate Safety) -> Highway emergency corridor (7.mp4) + Safety Hub SOS button (9.mp4) + Police tablet / ambulance (10.mp4)
-   - Scene 6 (Digitized Seva) -> Seva Marketplace map (11.mp4) + Free meal distribution / shelter (12.mp4 / 13.mp4)
-   - Scene 7 (A Clean Path) -> Point-Shoot-Send sanitation report (14.mp4) + Cleaning fleet arrives (15.mp4) + Clean path (16.mp4)
-   - Scene 8 (The Unified Engine) -> Coordination network & technology integration (17.mp4)
-   - Scene 9 (Climax & Resolution) -> Elderly pilgrim in peaceful prayer (18.mp4 [0.0s - 4.0s ONLY])
-   - Scene 10 (Title & Credits) -> Official Varkari Mitra title card and team credits slide (19.mp4)
-   IMPORTANT FOOTAGE RULES:
-   - Strictly use ONLY the footage provided.
-   - For Scene 10 (Credits), strictly use 19.mp4 (the official team credits card).
-   - For 18.mp4, strictly use ONLY the pilgrim prayer portion (0.0s - 4.0s); never use 18.mp4's digital graphics (after 4.0s).
-2. CRITICAL ORDER: The order of instructions MUST strictly advance forward chronologically.
+DYNAMIC SEQUENCE & EDITORIAL RULES:
+1. Cover every active beat below in exact chronological order from start to finish:
+{beat_checklist}
+   - Match each beat to the most visually and aurally relevant scene(s) from AVAILABLE SCENES (and prioritize VIDEO RAG matches when provided).
+   - Strictly use ONLY real source_file paths and valid time ranges from AVAILABLE SCENES (or "__BLANK__" for intentional blank placeholders).
+   - Do NOT invent filenames, and avoid repeating the exact same shot back-to-back unless extending a single beat.
+2. CRITICAL ORDER: The `order` of instructions MUST advance strictly forward following the script beats.
 {pacing_rule}
-4. Return ONLY a JSON object with this exact structure:
+4. Return ONLY a valid JSON object with this exact structure (no markdown fences or extra text):
 {{
   "instructions": [
     {{
       "order": 1,
-      "source_file": "vari/1.mp4",
+      "source_file": "<exact source_file from AVAILABLE SCENES>",
       "source_start": 0.0,
-      "source_end": 8.0,
-      "script_section": "Scene 1: The Sacred Walk",
-      "reason": "Wide shot of pilgrims marching with saffron flags at dawn"
+      "source_end": 5.0,
+      "script_section": "<exact beat/scene title>",
+      "reason": "<brief editorial rationale for choosing this shot and cut range>"
     }}
   ],
   "warnings": [],
-  "summary": "Chronological documentary edit following the Varkari Mitra pilgrimage story"
+  "summary": "<concise summary of the assembled edit plan>"
 }}"""
 
 
@@ -527,7 +728,7 @@ def _parse_response(raw: str, available_scenes: list[VideoScene] | None = None) 
 
 def plan_edit(
     scenes: list[VideoScene],
-    script: str,
+    script: str | None = None,
     feedback: str | None = None,
     iteration: int = 1,
     model: str | None = None,
@@ -535,10 +736,21 @@ def plan_edit(
     blank_beats: set[str] | None = None,
     skip_beats: set[str] | None = None,
     style: VideoStyle | None = None,
+    target_duration: float | None = None,
+    vibe: str | None = None,
 ) -> EditPlan:
-    """Generate an edit plan from scenes + script using Ollama LLM and Video RAG."""
+    """Generate an edit plan from scenes + optional script (or auto-synthesized beats) using Ollama LLM and Video RAG."""
     cfg = Config()
     model = model or cfg.llm_model
+
+    if not script or not script.strip():
+        script, _ = generate_auto_beats(
+            scenes,
+            model=model,
+            style=style,
+            target_duration=target_duration,
+            vibe=vibe,
+        )
 
     rag_suggestions_text: str | None = None
     prompt_scenes: list[VideoScene] = []

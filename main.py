@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+from typing import Any, Callable
 
 if sys.platform == "win32":
     if sys.stdout and hasattr(sys.stdout, "reconfigure"):
@@ -16,12 +17,12 @@ if sys.platform == "win32":
 from rich.console import Console
 
 from config import check_dependencies, Config
-from frame_extractor import extract_frames, cleanup_frames
-from models import AudioTrack, FrameDescription, VideoScene, VideoStyle
+from frame_extractor import extract_frames, extract_frames_adaptive, cleanup_frames
+from models import AudioTrack, EditPlan, FrameDescription, VideoScene, VideoStyle
 from transcriber import transcribe
 from visual_analyzer import analyze_frames, format_timestamp
 from scene_builder import build_scenes, format_scenes_text
-from ai_planner import plan_edit
+from ai_planner import plan_edit, generate_auto_beats
 from video_editor import render_video, AUDIO_EXTENSIONS
 from reviewer import review_video
 from style_analyzer import analyze_video_style
@@ -38,6 +39,102 @@ def read_script_input(script: str) -> str:
         with open(script, "r", encoding="utf-8") as f:
             return f.read().strip()
     return script
+
+
+def build_end_video_script(
+    plan: EditPlan,
+    scenes: list[VideoScene],
+    script_text: str = "",
+) -> str:
+    """Compile a human-readable script & shot breakdown of the final edited video before rendering."""
+    def _fmt_tc(seconds: float) -> str:
+        s = max(0.0, float(seconds))
+        mins = int(s // 60)
+        rem = s - mins * 60
+        return f"{mins:02d}:{rem:04.1f}"
+
+    def _same_clip(a: str, b: str) -> bool:
+        if not a or not b:
+            return False
+        na = os.path.normcase(os.path.normpath(a))
+        nb = os.path.normcase(os.path.normpath(b))
+        return na == nb or os.path.basename(na) == os.path.basename(nb)
+
+    instructions = plan.instructions or []
+    total_runtime = 0.0
+    lines: list[str] = []
+
+    cursor = 0.0
+    shot_blocks: list[str] = []
+    for idx, instr in enumerate(instructions, start=1):
+        spd = max(0.25, float(getattr(instr, "speed", 1.0) or 1.0))
+        src_start = float(instr.source_start or 0.0)
+        src_end = max(src_start + 0.5, float(instr.source_end or (src_start + 4.0)))
+        dur = (src_end - src_start) / spd
+        out_start = cursor
+        out_end = cursor + dur
+        cursor = out_end
+        total_runtime = cursor
+
+        is_blank = bool(instr.is_placeholder or "__BLANK__" in (instr.source_file or ""))
+        src_name = "BLANK PLACEHOLDER" if is_blank else (os.path.basename(instr.source_file) or "clip")
+
+        # Gather overlapping dialogue and visuals from analyzed raw scenes
+        dialogues: list[str] = []
+        visuals: list[str] = []
+        if not is_blank:
+            for sc in scenes:
+                if not _same_clip(sc.source_file, instr.source_file):
+                    continue
+                if float(sc.end_time) >= src_start and float(sc.start_time) <= src_end:
+                    if sc.dialogue and sc.dialogue.strip():
+                        dlg = sc.dialogue.strip()
+                        if dlg not in dialogues:
+                            dialogues.append(dlg)
+                    if sc.visual_description and sc.visual_description.strip():
+                        vis = sc.visual_description.strip()
+                        if vis not in visuals:
+                            visuals.append(vis)
+
+        spoken_text = " ".join(dialogues) if dialogues else "(No spoken dialogue — visual beat / ambient / music)"
+        visual_text = " ".join(visuals[:2]) if visuals else (instr.reason or "Planned visual cut")
+
+        mods: list[str] = []
+        vol = float(getattr(instr, "volume", 1.0) if getattr(instr, "volume", None) is not None else 1.0)
+        scl = float(getattr(instr, "scale", 1.0) if getattr(instr, "scale", None) is not None else 1.0)
+        if abs(spd - 1.0) > 0.02:
+            mods.append(f"speed {spd:.2f}x")
+        if abs(vol - 1.0) > 0.02:
+            mods.append(f"vol {int(round(vol * 100))}%")
+        if abs(scl - 1.0) > 0.02:
+            mods.append(f"scale {int(round(scl * 100))}%")
+
+        block = [
+            f"{idx:02d}. [{_fmt_tc(out_start)} -> {_fmt_tc(out_end)}] {instr.script_section}  ({src_name} @ {src_start:.1f}s-{src_end:.1f}s)",
+            f"    SPOKEN / AUDIO: {spoken_text}",
+            f"    VISUAL / ACTION: {visual_text}",
+        ]
+        if instr.reason:
+            block.append(f"    EDIT NOTE: {instr.reason}")
+        if mods:
+            block.append(f"    TRANSFORMS: {', '.join(mods)}")
+        shot_blocks.append("\n".join(block))
+
+    lines.append(f"=== END-VIDEO SCRIPT & SHOT SHEET ({len(instructions)} Cuts · {_fmt_tc(total_runtime)} total) ===")
+    if plan.summary:
+        lines.append(f"Overview: {plan.summary}")
+    lines.append("")
+    if shot_blocks:
+        lines.extend(shot_blocks)
+    else:
+        lines.append("(No video cuts planned yet.)")
+
+    if script_text and script_text.strip():
+        lines.append("")
+        lines.append("=== MASTER STORY / BEAT SCRIPT ===")
+        lines.append(script_text.strip())
+
+    return "\n".join(lines)
 
 
 def expand_video_inputs(paths: str | list[str]) -> list[str]:
@@ -156,7 +253,7 @@ def _write_consolidated_descriptions(
 
 def run_pipeline(
     video_paths: str | list[str],
-    script: str,
+    script: str | None = None,
     output_path: str = "output.mp4",
     descriptions_file: str | None = "video_descriptions.txt",
     vision_model: str | None = None,
@@ -169,14 +266,26 @@ def run_pipeline(
     no_cache: bool = False,
     no_loop: bool = False,
     dry_run: bool = False,
+    plan_only: bool = False,
     verbose: bool = False,
     use_rag: bool | None = None,
     on_missing: str = "ask",
     style_video: str | None = None,
     style_profile: str | None = None,
     audio_tracks: list[AudioTrack] | None = None,
+    target_duration: float | None = None,
+    vibe: str | None = None,
+    adaptive_fps: bool | None = None,
+    event_callback: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> int:
     """Run the full edi pipeline. Returns exit code."""
+    def _emit(event: str, payload: dict[str, Any]) -> None:
+        if event_callback:
+            try:
+                event_callback(event, payload)
+            except Exception:
+                pass
+
     cfg = Config()
     if use_rag is not None:
         cfg.use_rag = use_rag
@@ -190,6 +299,9 @@ def run_pipeline(
         cfg.language = language
     if fps is not None:
         cfg.fps = fps
+        cfg.adaptive_fps = False
+    if adaptive_fps is not None:
+        cfg.adaptive_fps = adaptive_fps
     cfg.max_iterations = max_iterations
     cfg.pass_threshold = threshold
 
@@ -197,7 +309,8 @@ def run_pipeline(
     if isinstance(video_paths, str):
         video_paths = [video_paths]
 
-    script_text = read_script_input(script)
+    script_text = read_script_input(script) if (script and str(script).strip()) else ""
+    auto_beat_mode = not bool(script_text.strip())
 
     # Step 1: Process each clip — extract frames, transcribe, analyze, build scenes
     all_scenes: list = []
@@ -206,17 +319,20 @@ def run_pipeline(
 
     cache_dir = os.path.join(cfg.temp_dir, "cache")
     os.makedirs(cache_dir, exist_ok=True)
+    _emit("stage", {"stage": "ingesting", "total_clips": len(video_paths)})
 
     for clip_idx, clip_path in enumerate(video_paths):
         clip_name = os.path.basename(clip_path)
         clip_stem = os.path.splitext(clip_name)[0]
         console.print(f"\n[bold]🎞️ Processing clip {clip_idx + 1}/{len(video_paths)}: {clip_name}[/bold]")
+        _emit("clip_progress", {"index": clip_idx + 1, "total": len(video_paths), "clip": clip_name})
 
         clip_dir = os.path.dirname(clip_path) or "."
         clip_desc_file = os.path.join(clip_dir, f"{clip_stem}_descriptions.txt")
 
         clip_mtime = os.path.getmtime(clip_path) if os.path.exists(clip_path) else 0
-        cache_filename = f"{clip_stem}_{cfg.fps}fps_{cfg.vision_model.replace(':', '_')}.json"
+        fps_tag = "adaptive" if cfg.adaptive_fps else f"{cfg.fps}fps"
+        cache_filename = f"{clip_stem}_{fps_tag}_{cfg.vision_model.replace(':', '_')}.json"
         cache_file = os.path.join(cache_dir, cache_filename)
 
         if not no_cache and os.path.isfile(cache_file):
@@ -265,9 +381,15 @@ def run_pipeline(
             except Exception:
                 pass
 
-        console.print("   Extracting frames...")
-        frames = extract_frames(clip_path, fps=cfg.fps)
-        console.print(f"   {len(frames)} frames at {cfg.fps}fps")
+        clip_dynamics = None
+        if cfg.adaptive_fps:
+            console.print("   Extracting variable-pace frames (motion & cut adaptive)...")
+            frames, clip_dynamics = extract_frames_adaptive(clip_path, min_fps=0.35, max_fps=3.0)
+            console.print(f"   {len(frames)} adaptive frames ({len(clip_dynamics.get('shots', []))} optical shots)")
+        else:
+            console.print("   Extracting frames...")
+            frames = extract_frames(clip_path, fps=cfg.fps)
+            console.print(f"   {len(frames)} frames at {cfg.fps}fps")
 
         console.print("   Transcribing audio...")
         transcript = transcribe(clip_path, model_size=cfg.whisper_model, language=cfg.language)
@@ -284,7 +406,8 @@ def run_pipeline(
         cleanup_frames()
 
         console.print("   Building scenes...")
-        clip_scenes = build_scenes(frame_descs, transcript, source_file=clip_path)
+        optical_cuts = clip_dynamics.get("shots") if clip_dynamics else None
+        clip_scenes = build_scenes(frame_descs, transcript, source_file=clip_path, cuts=optical_cuts)
 
         # Update clip description file with scenes and dialogue
         _write_combined_clip_description(
@@ -321,14 +444,21 @@ def run_pipeline(
         console.print(f"\n[bold green]📝 All timestamped video descriptions saved to: {descriptions_file}[/bold green]")
 
     console.print(f"\n[bold]🧩 Total: {len(all_scenes)} scenes across {len(video_paths)} clips[/bold]")
+    _emit("scenes_ready", {
+        "total_scenes": len(all_scenes),
+        "total_clips": len(video_paths),
+        "scenes": [s.model_dump() for s in all_scenes[:200]],
+    })
 
     if dry_run:
         console.print("\n[bold]✅ Dry run complete. No render.[/bold]")
+        _emit("done", {"dry_run": True, "output_path": None})
         return 0
 
     # Step 3.5: Video RAG Indexing
     vector_store = None
     if cfg.use_rag:
+        _emit("stage", {"stage": "rag_indexing"})
         try:
             from vector_store import FootageVectorStore
             console.print("\n[bold cyan]🧠 Video RAG Enabled: Indexing footage scenes into Vector Store...[/bold cyan]")
@@ -338,11 +468,47 @@ def run_pipeline(
             console.print(f"   [yellow]⚠ Video RAG indexing warning ({e}), proceeding without RAG index[/yellow]")
             vector_store = None
 
-    # Step 3.6: Early Script Coverage Check & Missing Footage Resolution
+    # Step 3.6: Reference Style Profile Resolution (Editing Rhythm & Storytelling Conditioning)
+    active_style: VideoStyle | None = None
+    if style_profile and os.path.isfile(style_profile):
+        _emit("stage", {"stage": "style_loading"})
+        try:
+            active_style = VideoStyle.load_json(style_profile)
+            console.print(f"\n[bold magenta]🎨 Loaded Reference Style Profile from: {style_profile}[/bold magenta]")
+        except Exception as e:
+            console.print(f"   [yellow]⚠ Failed to load style profile ({e}), proceeding without style conditioning[/yellow]")
+    elif style_video and os.path.isfile(style_video):
+        _emit("stage", {"stage": "style_analysis"})
+        try:
+            console.print(f"\n[bold magenta]🎨 Analyzing Reference Video Style from: {style_video}[/bold magenta]")
+            active_style = analyze_video_style(
+                video_path=style_video,
+                fps=cfg.fps,
+                vision_model=cfg.vision_model,
+                llm_model=cfg.llm_model,
+                whisper_model=cfg.whisper_model,
+                language=cfg.language,
+                no_cache=no_cache,
+                verbose=verbose,
+            )
+        except Exception as e:
+            console.print(f"   [yellow]⚠ Reference style analysis warning ({e}), proceeding without style conditioning[/yellow]")
+
+    # Step 3.7: Auto-Beat Synthesis (Scriptless Mode) OR Early Script Coverage Check
     blank_beats: set[str] = set()
     skip_beats: set[str] = set()
 
-    if vector_store:
+    if auto_beat_mode:
+        _emit("stage", {"stage": "auto_beat"})
+        script_text, auto_data = generate_auto_beats(
+            all_scenes,
+            model=cfg.llm_model,
+            style=active_style,
+            target_duration=target_duration,
+            vibe=vibe,
+        )
+        _emit("auto_script", {"script_text": script_text, "auto_beats": auto_data})
+    elif vector_store:
         try:
             from ai_planner import _extract_script_beats
             beats = _extract_script_beats(script_text)
@@ -413,30 +579,6 @@ def run_pipeline(
         except Exception as e:
             console.print(f"   [yellow]⚠ Early coverage check warning: {e}[/yellow]")
 
-    # Step 3.7: Reference Style Profile Resolution (Editing Rhythm & Storytelling Conditioning)
-    active_style: VideoStyle | None = None
-    if style_profile and os.path.isfile(style_profile):
-        try:
-            active_style = VideoStyle.load_json(style_profile)
-            console.print(f"\n[bold magenta]🎨 Loaded Reference Style Profile from: {style_profile}[/bold magenta]")
-        except Exception as e:
-            console.print(f"   [yellow]⚠ Failed to load style profile ({e}), proceeding without style conditioning[/yellow]")
-    elif style_video and os.path.isfile(style_video):
-        try:
-            console.print(f"\n[bold magenta]🎨 Analyzing Reference Video Style from: {style_video}[/bold magenta]")
-            active_style = analyze_video_style(
-                video_path=style_video,
-                fps=cfg.fps,
-                vision_model=cfg.vision_model,
-                llm_model=cfg.llm_model,
-                whisper_model=cfg.whisper_model,
-                language=cfg.language,
-                no_cache=no_cache,
-                verbose=verbose,
-            )
-        except Exception as e:
-            console.print(f"   [yellow]⚠ Reference style analysis warning ({e}), proceeding without style conditioning[/yellow]")
-
     # Step 4-6: Closed loop
     feedback: str | None = None
     iteration = 0
@@ -444,6 +586,7 @@ def run_pipeline(
 
     while iteration < cfg.max_iterations:
         iteration += 1
+        _emit("stage", {"stage": "planning", "iteration": iteration, "max_iterations": cfg.max_iterations})
         plan = plan_edit(
             all_scenes,
             script_text,
@@ -455,14 +598,32 @@ def run_pipeline(
             skip_beats=skip_beats,
             style=active_style,
         )
+        _emit("plan_ready", {"iteration": iteration, "plan": plan.model_dump()})
+        end_script = build_end_video_script(plan, all_scenes, script_text=script_text)
+        _emit("end_script", {"iteration": iteration, "end_script": end_script, "script_text": script_text})
+
+        if plan_only:
+            console.print("\n[bold cyan]⏸️  Pre-commit script & cut plan ready (no video rendered yet).[/bold cyan]")
+            _emit("done", {
+                "plan_only": True,
+                "iteration": iteration,
+                "output_path": None,
+                "end_script": end_script,
+                "plan": plan.model_dump(),
+            })
+            return 0
 
         output = output_path if iteration == 1 else f"output_iter{iteration}.mp4"
+        _emit("stage", {"stage": "rendering", "iteration": iteration, "output_path": output})
         render_video(video_paths, plan, output, crossfade=cfg.crossfade, audio_tracks=audio_tracks)
+        _emit("rendered", {"iteration": iteration, "output_path": output})
 
         if no_loop:
             console.print(f"\n[bold]🎬 Done! Saved to {output}[/bold]")
+            _emit("done", {"iteration": iteration, "output_path": output, "passed": True})
             return 0
 
+        _emit("stage", {"stage": "reviewing", "iteration": iteration})
         result = review_video(
             output,
             script_text,
@@ -470,11 +631,14 @@ def run_pipeline(
             model=cfg.vision_model,
             blank_beats=blank_beats,
             style=active_style,
+            skip_beats=skip_beats,
         )
         final_result = result
+        _emit("review_result", {"iteration": iteration, "review": result.model_dump(), "output_path": output})
 
         if result.passed:
             console.print(f"\n[bold]🎬 Done! Saved to {output} ({iteration} iteration(s))[/bold]")
+            _emit("done", {"iteration": iteration, "output_path": output, "passed": True, "score": result.score})
             return 0
 
         # Prepare feedback for next iteration
@@ -491,6 +655,12 @@ def run_pipeline(
             f"\n[bold]⚠️  Reached max iterations ({cfg.max_iterations}). "
             f"Final score: {final_result.score}/100[/bold]"
         )
+        _emit("done", {
+            "iteration": iteration,
+            "output_path": output_path if iteration == 1 else f"output_iter{iteration}.mp4",
+            "passed": final_result.passed,
+            "score": final_result.score,
+        })
     return 0
 
 
@@ -498,10 +668,32 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="edi — AI Video Editing Agent (100% local / free)",
     )
-    parser.add_argument("video_paths", nargs="+", help="Path(s) to raw video file(s)")
     parser.add_argument(
-        "script",
-        help="Script text, OR path to a .txt file",
+        "inputs",
+        nargs="+",
+        help="Path(s) to raw video file(s)/folder(s), optionally followed by a script .txt or script text (omit script for Auto-Beat mode)",
+    )
+    parser.add_argument(
+        "--script", "-s",
+        dest="script_opt",
+        default=None,
+        help="Script text or path to a .txt file (optional; omit or pass --auto for scriptless Auto-Beat mode)",
+    )
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        help="Auto-Beat scriptless mode: synthesize story beats automatically from raw footage",
+    )
+    parser.add_argument(
+        "--target-duration",
+        type=float,
+        default=None,
+        help="Target video duration in seconds for Auto-Beat mode",
+    )
+    parser.add_argument(
+        "--vibe",
+        default=None,
+        help="Creative tone/direction for Auto-Beat mode (e.g. 'energetic travel montage', 'calm documentary')",
     )
     parser.add_argument("--output", "-o", default="output.mp4", help="Output path (default: output.mp4)")
     parser.add_argument(
@@ -524,7 +716,14 @@ def main() -> None:
     )
     parser.add_argument("--max-iterations", type=int, default=3, help="Max review loops (default: 3)")
     parser.add_argument("--threshold", type=int, default=80, help="Min score to pass (default: 80)")
-    parser.add_argument("--fps", type=int, default=None, help="Frame extraction rate (default: 1)")
+    parser.add_argument("--fps", type=int, default=None, help="Pin fixed frame extraction rate (disables adaptive motion FPS)")
+    parser.add_argument(
+        "--fixed-fps",
+        dest="adaptive_fps",
+        action="store_false",
+        default=None,
+        help="Disable motion-adaptive variable-pace frame extraction and use fixed FPS",
+    )
     parser.add_argument("--no-cache", action="store_true", help="Force re-analyzing clips even if cached")
     parser.add_argument("--no-loop", action="store_true", help="Skip review loop, render once")
     parser.add_argument(
@@ -557,6 +756,7 @@ def main() -> None:
         help="Path to an existing JSON style profile (from style_analyzer.py) to emulate",
     )
     parser.add_argument("--dry-run", action="store_true", help="Analyze + plan only, no render")
+    parser.add_argument("--plan-only", action="store_true", help="Generate end-video script and cut plan before rendering")
     parser.add_argument("--verbose", "-v", action="store_true", help="Detailed output")
     # Audio track arguments
     parser.add_argument(
@@ -607,7 +807,18 @@ def main() -> None:
         console.print("[red]❌ Dependencies missing. Install FFmpeg and start Ollama.[/red]")
         sys.exit(1)
 
-    video_paths = expand_video_inputs(args.video_paths)
+    raw_inputs = list(args.inputs)
+    script_arg: str | None = args.script_opt
+    if args.auto:
+        script_arg = None
+    elif script_arg is None and len(raw_inputs) >= 2:
+        last = raw_inputs[-1]
+        last_ext = os.path.splitext(last)[1].lower()
+        if not os.path.isdir(last) and last_ext not in VIDEO_EXTENSIONS:
+            script_arg = last
+            raw_inputs = raw_inputs[:-1]
+
+    video_paths = expand_video_inputs(raw_inputs)
     if not video_paths:
         console.print("[red]❌ No valid video files found.[/red]")
         sys.exit(1)
@@ -649,7 +860,7 @@ def main() -> None:
 
     exit_code = run_pipeline(
         video_paths=video_paths,
-        script=args.script,
+        script=script_arg,
         output_path=args.output,
         descriptions_file=descriptions_file,
         vision_model=args.vision_model,
@@ -662,12 +873,16 @@ def main() -> None:
         no_cache=args.no_cache,
         no_loop=args.no_loop,
         dry_run=args.dry_run,
+        plan_only=args.plan_only,
         verbose=args.verbose,
         use_rag=args.use_rag,
         on_missing=args.on_missing,
         style_video=args.style_video,
         style_profile=args.style_profile,
         audio_tracks=cli_audio_tracks or None,
+        target_duration=args.target_duration,
+        vibe=args.vibe,
+        adaptive_fps=args.adaptive_fps,
     )
     sys.exit(exit_code)
 

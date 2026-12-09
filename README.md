@@ -86,11 +86,23 @@ pip install -r requirements.txt
 
 ## Usage
 
+### 0. Launch Web Studio UI (Recommended)
+
+Start the local dark-mode studio interface with video preview, interactive timeline visualization, style analyzer dashboard, and semantic footage explorer:
+
+```bash
+python ui_server.py
+# Opens http://127.0.0.1:8000 automatically (use --no-browser or --port 8080 as needed)
+```
+
 ### 1. Full Pipeline (Analyze, Plan, Render & Review)
 
 ```bash
 # Run on a directory of footage with a script file
 python main.py ./vari script.txt
+
+# Scriptless Auto-Beat Mode: edit raw footage WITHOUT a script
+python main.py ./vari --auto --vibe "energetic travel highlight" --target-duration 45
 
 # Run with custom output path and verbose logging
 python main.py ./vari script.txt -o output.mp4 --verbose
@@ -142,8 +154,11 @@ python main.py ./vari script.txt --dry-run
 
 | Option | Description | Default |
 |:---|:---|:---|
-| `video_paths` | Path(s) to video files or a folder of videos | Required |
-| `script` | Free-form script text or path to a `.txt` file | Required |
+| `inputs` | Path(s) to video files/folders (optionally followed by a script) | Required |
+| `--script, -s` | Free-form script text or path to a `.txt` file | Optional |
+| `--auto` | Auto-Beat scriptless mode: synthesize story beats from raw footage | `False` |
+| `--target-duration` | Target runtime (seconds) for Auto-Beat mode | `None` |
+| `--vibe` | Creative tone/direction for Auto-Beat mode | `None` |
 | `--output, -o` | Output video filename | `output.mp4` |
 | `--style-video` | Reference video to analyze & mirror its editing and storytelling style | `None` |
 | `--style-profile` | Pre-computed JSON style profile to mirror | `None` |
@@ -173,6 +188,8 @@ python main.py ./vari script.txt --dry-run
 
 ```
 CutSense_AI-/
+├── ui_server.py             # FastAPI Web Studio UI & local API server
+├── ui_static/               # Web Studio frontend (HTML/CSS/JS)
 ├── main.py                  # CLI entry point and closed-loop orchestrator
 ├── style_analyzer.py        # Video editing & storytelling style analyzer
 ├── frame_extractor.py       # FFmpeg keyframe extraction

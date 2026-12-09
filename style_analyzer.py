@@ -31,11 +31,18 @@ from rich.panel import Panel
 from rich.table import Table
 
 from config import Config
-from frame_extractor import _get_duration, cleanup_frames, extract_frames
+from frame_extractor import (
+    _get_duration,
+    cleanup_frames,
+    detect_cuts_and_transitions,
+    extract_frames,
+    extract_frames_adaptive,
+)
 from models import (
     FrameDescription,
     StyleDimension,
     TranscriptSegment,
+    TransitionEvent,
     VideoScene,
     VideoStyle,
 )
@@ -159,6 +166,8 @@ def compute_editing_metrics(
     total_duration: float,
     shots: list[VideoScene],
     transcripts: list[TranscriptSegment] | None = None,
+    transitions: list[dict[str, Any]] | None = None,
+    avg_motion_score: float = 0.0,
 ) -> dict[str, Any]:
     """Compute deterministic editing rhythm and narrative audio pacing statistics."""
     total_duration = max(0.1, float(total_duration))
@@ -182,7 +191,7 @@ def compute_editing_metrics(
     mood_dist: dict[str, int] = {}
 
     for s in shots:
-        dur = max(0.5, float(s.end_time - s.start_time))
+        dur = max(0.15, float(s.end_time - s.start_time))
         shot_lengths.append(dur)
 
         desc = (s.visual_description or "")
@@ -199,6 +208,14 @@ def compute_editing_metrics(
     med_sl = statistics.median(shot_lengths) if shot_lengths else asl
     stdev_sl = statistics.stdev(shot_lengths) if len(shot_lengths) > 1 else 0.0
     cpm = (shot_count / total_duration) * 60.0
+    fast_under_1s = sum(1 for d in shot_lengths if d < 1.0)
+    fast_under_2s = sum(1 for d in shot_lengths if d < 2.0)
+
+    transition_counts: dict[str, int] = {}
+    if transitions:
+        for tr in transitions:
+            tt = str(tr.get("transition_type", "hard_cut"))
+            transition_counts[tt] = transition_counts.get(tt, 0) + 1
 
     # Categorize pacing based on standard cinematic editing thresholds
     if asl < 2.0:
@@ -242,6 +259,10 @@ def compute_editing_metrics(
         "max_shot_length_sec": round(max(shot_lengths), 2),
         "shot_length_stdev": round(stdev_sl, 2),
         "cuts_per_minute": round(cpm, 1),
+        "fast_cuts_under_1s": fast_under_1s,
+        "fast_cuts_under_2s": fast_under_2s,
+        "transition_counts": transition_counts,
+        "avg_motion_score": round(float(avg_motion_score), 3),
         "pacing_category": pacing_cat,
         "pacing_score": pace_score,
         "speech_coverage_ratio": round(speech_coverage, 3),
@@ -289,6 +310,9 @@ QUANTITATIVE EDITING & TIMING DATA:
 - Total Cuts/Shots: {metrics['shot_count']}
 - Average Shot Length (ASL): {metrics['average_shot_length_sec']:.2f} seconds
 - Cuts Per Minute: {metrics['cuts_per_minute']:.1f} CPM
+- Fast Cuts (<1s / <2s): {metrics.get('fast_cuts_under_1s', 0)} / {metrics.get('fast_cuts_under_2s', 0)}
+- Avg Visual Motion Intensity (0-1): {metrics.get('avg_motion_score', 0.0):.2f}
+- Detected Transitions: {json.dumps(metrics.get('transition_counts', {}))}
 - Pacing Classification: {metrics['pacing_category']}
 - {speech_info}
 - Shot Framing Counts: {json.dumps(metrics.get('shot_scale_distribution', {}))}
@@ -362,7 +386,12 @@ Respond ONLY with a valid JSON object matching this schema exactly (no markdown 
 }}"""
 
 
-def _parse_style_response(raw: str, video_path: str, metrics: dict[str, Any]) -> VideoStyle:
+def _parse_style_response(
+    raw: str,
+    video_path: str,
+    metrics: dict[str, Any],
+    transitions: list[dict[str, Any]] | None = None,
+) -> VideoStyle:
     """Parse JSON response from Ollama with robust fallbacks for markdown ticks or reasoning tags."""
     cleaned = raw.strip()
     # Strip <think> reasoning blocks if model emitted them
@@ -471,6 +500,8 @@ def _parse_style_response(raw: str, video_path: str, metrics: dict[str, Any]) ->
             "Allow moments of ambient visual breathing room between high-density narrative beats.",
         ]
 
+    transition_objs = [TransitionEvent(**t) for t in (transitions or [])]
+
     return VideoStyle(
         source_video=video_path,
         editing_rhythm=editing_rhythm,
@@ -483,6 +514,7 @@ def _parse_style_response(raw: str, video_path: str, metrics: dict[str, Any]) ->
         audio_pacing=audio_pacing,
         editing_rules=rules,
         editing_metrics=metrics,
+        transitions=transition_objs,
         summary=summary,
         raw_analysis=data,
     )
@@ -525,6 +557,11 @@ def print_style_report(style: VideoStyle) -> None:
     m_table.add_row("Total Cuts / Shots", f"{shots} shots", f"Cut density: {cpm:.1f} CPM")
     m_table.add_row("Average Shot Length (ASL)", f"{asl:.2f}s", f"Pacing: [bold green]{pacing}[/bold green]")
     m_table.add_row("Median Shot Length", f"{m.get('median_shot_length_sec', 0.0):.2f}s", f"Min {m.get('min_shot_length_sec', 0.0):.1f}s / Max {m.get('max_shot_length_sec', 0.0):.1f}s")
+    m_table.add_row("Fast Cuts (<1s / <2s)", f"{m.get('fast_cuts_under_1s', 0)} / {m.get('fast_cuts_under_2s', 0)}", f"Avg Motion Intensity: {m.get('avg_motion_score', 0.0):.2f}")
+    t_counts = m.get("transition_counts") or {}
+    if t_counts:
+        t_str = ", ".join(f"{k}: {v}" for k, v in t_counts.items())
+        m_table.add_row("Detected Transitions", f"{sum(t_counts.values())} total", t_str)
     m_table.add_row("Speech Coverage", f"{speech_pct:.1f}%", f"{wpm:.0f} WPM ({m.get('dialogue_tempo', 'N/A')})")
     console.print(m_table)
 
@@ -596,19 +633,9 @@ def analyze_video_style(
     stem = os.path.splitext(video_name)[0]
     duration = _get_duration(video_path)
 
-    # Adaptive FPS: for longer videos, sample at 0.33-0.5 FPS for responsive vision analysis
-    if fps is None:
-        if duration > 120:
-            target_fps = 0.33
-        elif duration > 60:
-            target_fps = 0.5
-        else:
-            target_fps = float(cfg.fps)
-    else:
-        target_fps = float(fps)
-
+    mode_label = "Adaptive Motion-Based FPS (0.35-3.0 fps)" if fps is None else f"Fixed {float(fps)} fps"
     console.print(f"\n[bold cyan]🎞️  Analyzing Editing & Storytelling Style for: {video_name}[/bold cyan]")
-    console.print(f"   (Runtime: {duration:.1f}s | Sample Rate: {target_fps} fps)")
+    console.print(f"   (Runtime: {duration:.1f}s | Sampling: {mode_label})")
 
     # Check style cache
     cache_dir = os.path.join(cfg.temp_dir, "cache")
@@ -630,16 +657,31 @@ def analyze_video_style(
         except Exception:
             pass
 
-    # Step 1: Speech Transcription (Audio pacing)
-    console.print("   1/4 Transcribing audio and measuring speech density...")
+    # Step 1: Optical Cut, Transition & Motion Detection
+    console.print("   1/5 Detecting fast cuts, transitions, and scene motion...")
+    dynamics: dict[str, Any] = {}
+    try:
+        dynamics = detect_cuts_and_transitions(video_path)
+        t_counts = dynamics.get("transition_counts", {})
+        t_summary = ", ".join(f"{k}={v}" for k, v in t_counts.items()) or "continuous shot"
+        console.print(
+            f"   🎞️  Detected {len(dynamics.get('shots', []))} shots | "
+            f"Transitions: {t_summary} | Avg motion: {dynamics.get('avg_motion_score', 0.0):.2f}"
+        )
+    except Exception as e:
+        console.print(f"   [yellow]⚠ Optical cut detection warning ({e}), falling back to text clustering[/yellow]")
+
+    # Step 2: Speech Transcription (Audio pacing)
+    console.print("   2/5 Transcribing audio and measuring speech density...")
     transcripts: list[TranscriptSegment] = []
     try:
         transcripts = transcribe(video_path, model_size=whisper_model, language=language)
     except Exception as e:
         console.print(f"   [yellow]⚠ Speech transcription skipped ({e})[/yellow]")
 
-    # Step 2: Frame Analysis (with frame description cache)
-    frame_cache_file = os.path.join(cache_dir, f"{stem}_{target_fps}fps_{vision_model.replace(':', '_')}.json")
+    # Step 3: Variable-Pace Frame Extraction & Vision Analysis
+    cache_tag = "adaptive" if fps is None else f"{float(fps)}fps"
+    frame_cache_file = os.path.join(cache_dir, f"{stem}_{cache_tag}_{vision_model.replace(':', '_')}.json")
     frame_descs: list[FrameDescription] = []
 
     if not no_cache and os.path.isfile(frame_cache_file):
@@ -653,9 +695,19 @@ def analyze_video_style(
             frame_descs = []
 
     if not frame_descs:
-        console.print(f"   2/4 Extracting frames at {target_fps} fps...")
-        frames = extract_frames(video_path, fps=target_fps)
-        console.print(f"   3/4 Analyzing {len(frames)} visual frames with {vision_model}...")
+        if fps is None:
+            console.print("   3/5 Extracting variable-pace frames driven by scene motion & cuts...")
+            frames, dynamics = extract_frames_adaptive(
+                video_path,
+                min_fps=0.35,
+                max_fps=3.0,
+                max_frames=140,
+                dynamics=dynamics or None,
+            )
+        else:
+            console.print(f"   3/5 Extracting frames at {float(fps)} fps...")
+            frames = extract_frames(video_path, fps=float(fps))
+        console.print(f"   4/5 Analyzing {len(frames)} keyframes with {vision_model}...")
         frame_descs = analyze_frames(frames, model=vision_model, verbose=verbose)
         cleanup_frames()
 
@@ -669,14 +721,21 @@ def analyze_video_style(
         except Exception:
             pass
     else:
-        console.print("   3/4 Visual analysis ready")
+        console.print("   4/5 Visual analysis ready")
 
-    # Step 3: Build Shots / Sub-scenes & Compute Metrics
-    shots = build_scenes(frame_descs, transcripts, source_file=video_path)
-    metrics = compute_editing_metrics(duration, shots, transcripts)
+    # Step 4: Build Optical-Aligned Shots & Compute Metrics
+    optical_shots = dynamics.get("shots") if dynamics else None
+    shots = build_scenes(frame_descs, transcripts, source_file=video_path, cuts=optical_shots)
+    metrics = compute_editing_metrics(
+        duration,
+        shots,
+        transcripts,
+        transitions=dynamics.get("transitions") if dynamics else None,
+        avg_motion_score=dynamics.get("avg_motion_score", 0.0) if dynamics else 0.0,
+    )
 
-    # Step 4: LLM Directorial & Storytelling Synthesis
-    console.print(f"   4/4 Synthesizing narrative arc & directorial style with {llm_model}...")
+    # Step 5: LLM Directorial & Storytelling Synthesis
+    console.print(f"   5/5 Synthesizing narrative arc & directorial style with {llm_model}...")
     prompt = _build_style_prompt(video_name, metrics, shots, transcripts)
 
     raw_response = ""
@@ -703,7 +762,12 @@ def analyze_video_style(
     except Exception as e:
         console.print(f"   [yellow]⚠ Ollama request failed ({e}), applying metric synthesis[/yellow]")
 
-    style = _parse_style_response(raw_response, video_path, metrics)
+    style = _parse_style_response(
+        raw_response,
+        video_path,
+        metrics,
+        transitions=dynamics.get("transitions") if dynamics else None,
+    )
 
     # Cache result
     try:

@@ -37,6 +37,9 @@ class EditInstruction(BaseModel):
     script_section: str
     reason: str
     is_placeholder: bool = False  # True if intentional blank/placeholder clip
+    volume: float = 1.0           # per-clip audio volume multiplier
+    speed: float = 1.0            # per-clip playback speed multiplier
+    scale: float = 1.0            # per-clip punch-in zoom scale (e.g. 1.12 = 112%)
 
 
 class EditPlan(BaseModel):
@@ -44,6 +47,7 @@ class EditPlan(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     summary: str = ""
     audio_tracks: list["AudioTrack"] = Field(default_factory=list)
+    color_lut: str = "natural"
 
 
 class AudioTrack(BaseModel):
@@ -82,6 +86,15 @@ class ReviewResult(BaseModel):
 # Style Analyzer models
 # ---------------------------------------------------------------------------
 
+class TransitionEvent(BaseModel):
+    """A detected cut or visual transition boundary in a video."""
+    timestamp: float
+    end_timestamp: float = 0.0
+    duration: float = 0.0
+    transition_type: str = "hard_cut"  # hard_cut | dissolve | fade_in | fade_out | flash_cut | whip_pan
+    confidence: float = 1.0
+
+
 class StyleDimension(BaseModel):
     """A single measured dimension of video editing / storytelling style."""
     name: str                        # e.g. "editing_rhythm"
@@ -107,6 +120,7 @@ class VideoStyle(BaseModel):
     editing_rules: list[str] = Field(default_factory=list) # actionable rules to emulate this style
     # Quantitative measurements
     editing_metrics: dict[str, Any] = Field(default_factory=dict)
+    transitions: list[TransitionEvent] = Field(default_factory=list)
     # Aggregate summary for prompt injection
     summary: str = ""
     raw_analysis: dict[str, Any] = Field(default_factory=dict)
@@ -141,6 +155,10 @@ class VideoStyle(BaseModel):
                 parts.append(f"Cut Tempo: ~{cpm:.1f} cuts/min")
             if pace_cat:
                 parts.append(f"Pacing: {pace_cat}")
+            t_counts = self.editing_metrics.get("transition_counts")
+            if t_counts:
+                t_summary = ", ".join(f"{k}:{v}" for k, v in t_counts.items())
+                parts.append(f"Transitions: {t_summary}")
             if parts:
                 lines.append(f"  • Rhythm Metrics: {', '.join(parts)}")
 
@@ -181,8 +199,21 @@ class VideoStyle(BaseModel):
                 f"| **Pacing Category** | **{self.editing_metrics.get('pacing_category', 'Unknown')}** | Categorical tempo classification |",
                 f"| **Speech Coverage** | `{self.editing_metrics.get('speech_coverage_ratio', 0) * 100:.1f}%` | Percentage of timeline with dialogue/VO |",
                 f"| **Dialogue Pace** | `{self.editing_metrics.get('words_per_minute', 0):.0f} WPM` | Spoken words per minute |",
+                f"| **Fast Cuts (<1s / <2s)** | `{self.editing_metrics.get('fast_cuts_under_1s', 0)} / {self.editing_metrics.get('fast_cuts_under_2s', 0)}` | Rapid montage / sub-2s cuts |",
+                f"| **Avg Scene Motion** | `{self.editing_metrics.get('avg_motion_score', 0):.2f}` | Normalized visual motion intensity (0-1) |",
                 "",
             ])
+            t_counts = self.editing_metrics.get("transition_counts")
+            if t_counts:
+                lines.extend([
+                    "### Detected Cuts & Transitions",
+                    "",
+                    "| Transition Type | Count |",
+                    "|:---|:---|",
+                ])
+                for tt, cnt in t_counts.items():
+                    lines.append(f"| `{tt}` | {cnt} |")
+                lines.append("")
             dist = self.editing_metrics.get("shot_scale_distribution")
             if dist:
                 lines.extend([

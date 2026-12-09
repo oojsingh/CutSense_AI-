@@ -40,6 +40,7 @@ flowchart TD
 | File | Purpose | Key Dependencies |
 |:---|:---|:---|
 | [`main.py`](main.py) | CLI entry point and pipeline orchestrator. Manages caching, multi-clip batches, and the iterative feedback loop. | `argparse`, `rich` |
+| [`ui_server.py`](ui_server.py) | FastAPI Web Studio backend & REST API serving `ui_static/` for interactive editing, style analysis, and RAG footage search. | `fastapi`, `uvicorn` |
 | [`config.py`](config.py) | Global configuration class, system checks for FFmpeg and Ollama, and environment variable loaders. | `requests`, `rich`, `shutil` |
 | [`models.py`](models.py) | Pydantic data schemas defining pipeline contracts (scenes, transcripts, review results, edit instructions). | `pydantic` |
 | [`frame_extractor.py`](frame_extractor.py) | FFmpeg wrapper for extracting keyframes at fixed intervals and computing accurate durations via `ffprobe`. | `subprocess` |
@@ -333,6 +334,18 @@ Unit tests are included to verify critical components:
   python test_style_analyzer.py
   ```
   Verifies cinematic classification heuristics (shot scales, camera motion, lighting), quantitative editing metric calculation (ASL, CPM, speech density), LLM JSON response sanitization, and style profile serialization.
+
+* **Dynamic Planner, Reviewer & Auto-Beat Test** (`test_dynamic_auto_beat.py`):
+  ```bash
+  python test_dynamic_auto_beat.py
+  ```
+  Verifies that the planner and reviewer have zero hardcoded script assumptions, and validates scriptless Auto-Beat story synthesis and timecode generation.
+
+* **Web Studio UI Server Test** (`test_ui_server.py`):
+  ```bash
+  python test_ui_server.py
+  ```
+  Verifies FastAPI endpoints, static UI assets, path-traversal protection, style loading, media streaming, and uploads.
 
 ---
 

@@ -44,6 +44,9 @@ class Config:
     fps: int = field(
         default_factory=lambda: int(os.environ.get("EDI_FPS", "1"))
     )
+    adaptive_fps: bool = field(
+        default_factory=lambda: os.environ.get("EDI_ADAPTIVE_FPS", "1").lower() in ("1", "true", "yes")
+    )
     max_iterations: int = 3
     pass_threshold: int = 80
     crossfade: float = 0.3

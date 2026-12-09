@@ -223,6 +223,36 @@ def render_video(
             start_time=start_t,
             end_time=end_t,
         )
+
+        # Apply optional per-clip timeline inspector transforms
+        clip_speed = float(getattr(instr, "speed", 1.0) or 1.0)
+        if abs(clip_speed - 1.0) > 0.02:
+            clip_speed = max(0.25, min(4.0, clip_speed))
+            try:
+                clip = clip.with_speed_scaled(factor=clip_speed)
+            except Exception as e:
+                console.print(f"   [yellow]⚠ Speed transform skipped: {e}[/yellow]")
+
+        clip_vol = float(getattr(instr, "volume", 1.0) if getattr(instr, "volume", None) is not None else 1.0)
+        if clip.audio is not None and abs(clip_vol - 1.0) > 0.02:
+            try:
+                clip = clip.with_volume_scaled(max(0.0, clip_vol))
+            except Exception as e:
+                console.print(f"   [yellow]⚠ Volume transform skipped: {e}[/yellow]")
+
+        clip_scale = float(getattr(instr, "scale", 1.0) or 1.0)
+        if clip_scale > 1.02 and getattr(clip, "size", None):
+            try:
+                w, h = clip.size
+                clip = clip.resized(clip_scale).cropped(
+                    x_center=(w * clip_scale) / 2.0,
+                    y_center=(h * clip_scale) / 2.0,
+                    width=w,
+                    height=h,
+                )
+            except Exception as e:
+                console.print(f"   [yellow]⚠ Scale punch-in skipped: {e}[/yellow]")
+
         clips.append(clip)
 
     if not clips:
