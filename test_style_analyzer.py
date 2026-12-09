@@ -266,8 +266,14 @@ def test_planner_style_integration():
             "pacing_category": "Fast / Dynamic Commercial",
         },
         editing_rules=["Cut every 2.2 seconds"],
+        reference_scenes=[
+            {"scene_id": 1, "start_time": 0.0, "end_time": 2.2, "visual_description": "Wide courtyard", "dialogue": "Start", "mood": "bright"}
+        ],
         summary="High-speed dynamic edit.",
     )
+
+    assert "REFERENCE VIDEO SCENE-BY-SCENE BREAKDOWN" in style.to_prompt_text()
+    assert "Reference Scene-by-Scene Analysis" in style.to_markdown_report()
 
     scenes = [
         VideoScene(

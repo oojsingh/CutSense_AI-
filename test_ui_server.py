@@ -25,6 +25,9 @@ def test_index_and_static_assets():
     assert "btn-preview-plan" in r.text
     assert "end-script-textarea" in r.text
     assert "post-edit-timeline-banner" in r.text
+    assert "raw-audio-modal" in r.text
+    assert "edit-raw-audio-mode" in r.text
+    assert "style-reference-scenes" in r.text
 
     r_css = client.get("/static/styles.css")
     assert r_css.status_code == 200
@@ -34,6 +37,7 @@ def test_index_and_static_assets():
     assert r_js.status_code == 200
     assert "startEditPipeline" in r_js.text
     assert "loadTimelineForVideo" in r_js.text
+    assert "resolveKeepRawAudioChoice" in r_js.text
     print("✓ test_index_and_static_assets passed")
 
 
@@ -127,10 +131,11 @@ def test_timeline_inspect_and_render():
     assert insp["duration"] > 0
     assert len(insp["instructions"]) >= 2
 
-    # Render a short 2-cut edited sequence (including scale & speed transform + blank placeholder)
+    # Render a short 2-cut edited sequence (including scale & speed transform + blank placeholder + muted raw audio)
     out_rel = "edi_temp/_test_timeline_out.mp4"
     payload = {
         "output_path": out_rel,
+        "keep_raw_audio": False,
         "instructions": [
             {
                 "order": 1,
@@ -171,6 +176,12 @@ def test_timeline_inspect_and_render():
 
     assert status == "completed"
     assert os.path.isfile(out_rel) and os.path.getsize(out_rel) > 1000
+
+    # Verify raw video audio was muted when keep_raw_audio=False
+    from moviepy import VideoFileClip
+    c_chk = VideoFileClip(out_rel)
+    assert c_chk.audio is None
+    c_chk.close()
 
     # Verify saved non-destructive EDL & end-video script persistence after editing
     r_plan = client.get("/api/timeline/plan", params={"path": out_rel})

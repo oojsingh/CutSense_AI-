@@ -120,6 +120,7 @@ def render_video(
     output_path: str,
     crossfade: float | None = None,
     audio_tracks: list[AudioTrack] | None = None,
+    keep_raw_audio: bool = True,
 ) -> str:
     """Render the edited video from source + edit plan.
 
@@ -180,6 +181,8 @@ def render_video(
         )
 
     console.print("✂️ Rendering...")
+    if not keep_raw_audio:
+        console.print("   🔇 [dim]Muting original audio from raw video clips per user choice[/dim]")
     clips = []
     clip_cache: dict[str, VideoFileClip] = {}
 
@@ -234,7 +237,10 @@ def render_video(
                 console.print(f"   [yellow]⚠ Speed transform skipped: {e}[/yellow]")
 
         clip_vol = float(getattr(instr, "volume", 1.0) if getattr(instr, "volume", None) is not None else 1.0)
-        if clip.audio is not None and abs(clip_vol - 1.0) > 0.02:
+        if not keep_raw_audio:
+            if clip.audio is not None:
+                clip = clip.without_audio()
+        elif clip.audio is not None and abs(clip_vol - 1.0) > 0.02:
             try:
                 clip = clip.with_volume_scaled(max(0.0, clip_vol))
             except Exception as e:

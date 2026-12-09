@@ -105,6 +105,73 @@ def _extract_script_timecodes(script: str) -> dict:
     }
 
 
+def _get_clip_max_durations(scenes: list[VideoScene]) -> dict[str, float]:
+    """Return physical video durations per normalized clip key (falling back to max scene end_time)."""
+    spans: dict[str, float] = {}
+    for s in scenes:
+        raw_p = s.source_file or ""
+        k = os.path.normcase(os.path.normpath(raw_p)) if raw_p else f"scene_{s.scene_id}"
+        spans[k] = max(spans.get(k, 0.0), float(s.end_time or 0.0))
+
+    # Override with true file duration when the file exists on disk so scenes never overshoot physical length
+    checked: set[str] = set()
+    for s in scenes:
+        raw_p = s.source_file or ""
+        if not raw_p:
+            continue
+        k = os.path.normcase(os.path.normpath(raw_p))
+        if k in checked:
+            continue
+        checked.add(k)
+        if os.path.isfile(raw_p):
+            try:
+                from frame_extractor import _get_duration
+                td = float(_get_duration(raw_p) or 0.0)
+                if td > 0:
+                    spans[k] = td
+            except Exception:
+                pass
+    return spans
+
+
+def _resolve_style_pacing_targets(
+    scenes: list[VideoScene],
+    style: VideoStyle | None = None,
+    target_duration: float | None = None,
+) -> dict[str, float | int]:
+    """Compute target duration, average shot length, and beat count from user goal + reference style."""
+    clip_spans = _get_clip_max_durations(scenes)
+    total_available = sum(clip_spans.values())
+
+    metrics = (style.editing_metrics or {}) if style else {}
+    ref_total = float(metrics.get("total_duration_sec") or 0.0)
+    ref_shots = int(metrics.get("shot_count") or 0)
+    ref_asl = float(metrics.get("average_shot_length_sec") or 0.0)
+
+    raw_target = float(target_duration) if (target_duration and target_duration > 0) else ref_total
+    eff_target = raw_target
+    if eff_target > 0 and total_available > 0:
+        eff_target = min(eff_target, total_available)
+
+    eff_asl = max(1.5, min(35.0, ref_asl)) if ref_asl > 0 else 5.0
+
+    if ref_shots > 0 and eff_asl >= 10.0:
+        eff_beats = max(2, min(8, ref_shots))
+    elif eff_target > 0:
+        eff_beats = max(2, min(12, int(round(eff_target / max(3.0, eff_asl)))))
+    else:
+        eff_beats = min(max(3, len(clip_spans) or len(scenes)), 6)
+
+    return {
+        "total_available": round(total_available, 2),
+        "ref_total": round(ref_total, 2),
+        "eff_target": round(eff_target, 2),
+        "eff_asl": round(eff_asl, 2),
+        "ref_shots": ref_shots,
+        "eff_beats": eff_beats,
+    }
+
+
 def _keyword_fallback(
     scenes: list[VideoScene],
     script: str,
@@ -112,6 +179,7 @@ def _keyword_fallback(
     blank_beats: set[str] | None = None,
     skip_beats: set[str] | None = None,
     style: VideoStyle | None = None,
+    target_duration: float | None = None,
 ) -> EditPlan:
     """Dynamic script-driven fallback: maps arbitrary script beats to footage using semantic RAG and keyword extraction."""
     # 1. Dynamically extract narrative beats from whatever script is provided
@@ -122,10 +190,8 @@ def _keyword_fallback(
     has_timecodes = tc_info["has_timecodes"]
     scene_targets = {st["title"].lower(): st for st in tc_info.get("scene_targets", [])}
 
-    # Reference style pacing target duration
-    style_asl = 5.0
-    if style and style.editing_metrics and "average_shot_length_sec" in style.editing_metrics:
-        style_asl = max(1.5, min(10.0, float(style.editing_metrics["average_shot_length_sec"])))
+    pacing = _resolve_style_pacing_targets(scenes, style=style, target_duration=target_duration)
+    style_asl = float(pacing["eff_asl"])
 
     used_scene_ids = set()
     instructions = []
@@ -285,9 +351,9 @@ def _auto_beats_fallback(
     if not scenes:
         return {"story_title": "Auto Edit", "narrative_arc": "Empty", "beats": []}
 
-    asl = 4.5
-    if style and style.editing_metrics and "average_shot_length_sec" in style.editing_metrics:
-        asl = max(2.0, min(8.0, float(style.editing_metrics["average_shot_length_sec"])))
+    pacing = _resolve_style_pacing_targets(scenes, style=style, target_duration=target_duration)
+    asl = float(pacing["eff_asl"])
+    eff_target = float(pacing["eff_target"])
 
     # Order scenes into a clean arc: wide/establishing first, dialogue/energetic middle, calm/closing last
     wide_kw = ("wide", "aerial", "establishing", "horizon", "sunrise", "dawn", "landscape", "crowd")
@@ -307,18 +373,20 @@ def _auto_beats_fallback(
             middle.append(s)
 
     ordered = opening + middle + closing
-    if target_duration and target_duration > 0:
-        max_beats = max(2, int(round(target_duration / asl)))
-        ordered = ordered[:max_beats]
+    if eff_target > 0:
+        max_beats = max(2, int(round(eff_target / max(2.5, min(asl, 20.0)))))
+        ordered = ordered[:max(max_beats, int(pacing["eff_beats"]))]
     else:
         ordered = ordered[:12]
 
     beats = []
     for idx, s in enumerate(ordered, start=1):
         role = "Opening Hook" if idx == 1 else ("Closing Resolution" if idx == len(ordered) else "Story Progression")
-        clip_dur = max(2.0, min(asl, float(s.end_time - s.start_time)))
-        if target_duration and len(ordered) > 0:
-            clip_dur = max(2.0, min(float(s.end_time - s.start_time) or asl, target_duration / len(ordered)))
+        raw_span = max(2.0, float(s.end_time - s.start_time))
+        clip_dur = raw_span if asl >= raw_span else max(2.0, min(asl, raw_span))
+        if eff_target > 0 and len(ordered) > 0:
+            per_beat = eff_target / len(ordered)
+            clip_dur = max(2.0, min(per_beat, max(raw_span, per_beat)))
         beats.append({
             "beat_title": f"Beat {idx}: {role}",
             "visual_intent": (s.visual_description or "Visual action").strip(),
@@ -327,9 +395,18 @@ def _auto_beats_fallback(
             "target_duration": round(clip_dur, 1),
         })
 
+    narrative_arc_str = (
+        style.narrative_arc.value
+        if (style and style.narrative_arc and not vibe)
+        else "Opening Hook -> Visual Development -> Resolution"
+    )
     return {
-        "story_title": f"Auto-Assembled Story ({vibe})" if vibe else "Auto-Assembled Visual Story",
-        "narrative_arc": "Opening Hook -> Visual Development -> Resolution",
+        "story_title": f"Auto-Assembled Story ({vibe})" if vibe else (
+            f"Reference-Matched Narrative ({style.emotional_tone.value[:45]})"
+            if (style and style.emotional_tone)
+            else "Auto-Assembled Visual Story"
+        ),
+        "narrative_arc": narrative_arc_str,
         "beats": beats,
     }
 
@@ -393,22 +470,64 @@ def generate_auto_beats(
             line += f" | dialogue: \"{s.dialogue[:80]}\""
         scene_lines.append(line)
 
+    pacing = _resolve_style_pacing_targets(scenes, style=style, target_duration=target_duration)
+    eff_target = float(pacing["eff_target"])
+    eff_asl = float(pacing["eff_asl"])
+    eff_beats = int(pacing["eff_beats"])
+    total_avail = float(pacing["total_available"])
+
     style_block = f"\n{style.to_prompt_text()}\n" if style else ""
-    dur_note = f"Target total runtime: ~{target_duration:.0f} seconds." if target_duration else "Target total runtime: natural length suited to the best available footage (typically 30s to 90s)."
-    vibe_note = f"Desired tone / creative direction: {vibe}." if vibe else "Choose the strongest, most cohesive narrative tone supported by the footage."
+    if eff_target > 0:
+        dur_note = (
+            f"Target total runtime: ~{eff_target:.0f} seconds (available raw footage: ~{total_avail:.0f}s) "
+            f"across ~{eff_beats} cohesive story beats (~{eff_target / max(1, eff_beats):.1f}s per beat, reference ASL ~{eff_asl:.1f}s)."
+        )
+    else:
+        dur_note = "Target total runtime: natural length suited to the best available footage (typically 30s to 90s)."
+    vibe_note = f"Desired tone / creative direction: {vibe}." if vibe else (
+        "DEFAULT NARRATIVE RULE (user did not specify an override): Mirror the reference video's narrative arc, opening hook strategy, emotional trajectory, and visual framing progression act-by-act using your raw footage!"
+        if style
+        else "Choose the strongest, most cohesive narrative tone supported by the footage."
+    )
+
+    narrative_mirror_block = ""
+    if style and not (vibe and vibe.strip()):
+        arc_val = style.narrative_arc.value if style.narrative_arc else ""
+        arc_notes = style.narrative_arc.notes if style.narrative_arc else ""
+        hook_val = style.hook_strategy.value if style.hook_strategy else ""
+        tone_val = style.emotional_tone.value if style.emotional_tone else ""
+        frame_val = style.visual_storytelling.value if style.visual_storytelling else ""
+        ref_scene_lines = ""
+        if getattr(style, "reference_scenes", None):
+            rs_items = []
+            for idx, rsc in enumerate(style.reference_scenes[:10], start=1):
+                st = float(rsc.get("start_time", 0.0))
+                en = float(rsc.get("end_time", 0.0))
+                vis = str(rsc.get("visual_description") or "").strip()[:140]
+                rs_items.append(f"  Ref Shot {idx} [{st:.1f}s-{en:.1f}s]: {vis}")
+            if rs_items:
+                ref_scene_lines = "\nReference Video Scene Sequence to Mirror in Order:\n" + "\n".join(rs_items)
+        narrative_mirror_block = f"""
+MANDATORY NARRATIVE MIRRORING (Follow reference video story flow until user specifies otherwise):
+- Reference Narrative Arc: {arc_val} ({arc_notes})
+- Opening Hook Strategy to Mirror: {hook_val}
+- Emotional Trajectory to Mirror: {tone_val}
+- Framing Progression to Mirror: {frame_val}{ref_scene_lines}
+- Map the raw footage scenes so Beat 1 opens in the EXACT setting/spirit as Ref Shot 1, middle beats follow Ref Shot 2's progression/setting, and the closing beat mirrors the final Ref Shot's resolution. Do NOT jump out of order or place outdoor ending shots before indoor opening shots.
+"""
 
     prompt = f"""You are an experienced film editor and story producer.
-The user provided raw video clips WITHOUT a written script. Your job is to inspect all available visual scenes and spoken dialogue, discover the best story hidden in the footage, and organize it into a compelling, ordered beat sheet.
+The user provided raw video clips WITHOUT a written script. Your job is to inspect all available visual scenes and spoken dialogue, organize them into a compelling, ordered beat sheet.
 
 AVAILABLE RAW SCENES:
 {chr(10).join(scene_lines)}
-{style_block}
+{style_block}{narrative_mirror_block}
 CREATIVE BRIEF:
 - {dur_note}
 - {vibe_note}
-- Structure the story with a clear Opening Hook, escalating Middle Beats, Climax, and Closing Resolution.
-- Every beat must map cleanly to real visual content or dialogue present in the raw scenes above.
-- Avoid redundant consecutive shots; alternate framing/locations/moods for visual momentum.
+- Structure the story with a clear Opening Hook, middle development, and Closing Resolution{(" faithful to the reference narrative arc" if (style and not (vibe and vibe.strip())) else "")}.
+- Keep the number of beats concise (~{eff_beats} major beats) and avoid fracturing the edit into unnecessary short cuts.
+- Every beat must map cleanly to real visual content present in the raw scenes above (ignore single-word/garbled Whisper background-noise artifacts when clips are visual B-roll).
 
 Return ONLY a valid JSON object matching this exact schema:
 {{
@@ -418,9 +537,9 @@ Return ONLY a valid JSON object matching this exact schema:
     {{
       "beat_title": "Beat 1: <concise beat name>",
       "visual_intent": "<what happens visually and which scene elements to feature>",
-      "dialogue_cue": "<relevant spoken phrase if any, else empty string>",
+      "dialogue_cue": "<relevant spoken phrase ONLY if clearly spoken in the raw scenes, else empty string>",
       "mood": "<mood keyword>",
-      "target_duration": <float seconds, e.g. 4.5>
+      "target_duration": <float seconds summing near ~{int(eff_target or 45)}s total, e.g. {round(max(4.0, (eff_target / max(1, eff_beats)) if eff_target > 0 else eff_asl), 1)}>
     }}
   ]
 }}"""
@@ -475,6 +594,7 @@ def _build_prompt(
     blank_beats: set[str] | None = None,
     skip_beats: set[str] | None = None,
     style: VideoStyle | None = None,
+    target_duration: float | None = None,
 ) -> str:
     scene_lines = []
     for s in scenes:
@@ -533,32 +653,42 @@ YOU MUST EXPLICITLY RESOLVE EVERY ISSUE LISTED ABOVE:
 - Adjust shot durations and cut points to resolve any pacing or continuity issues.
 """
 
+    pacing = _resolve_style_pacing_targets(scenes, style=style, target_duration=target_duration)
+    eff_target = float(pacing["eff_target"])
+    eff_asl = float(pacing["eff_asl"])
+    total_avail = float(pacing["total_available"])
+
     tc_info = _extract_script_timecodes(script)
     timecode_section = ""
     if style and style.editing_metrics and "average_shot_length_sec" in style.editing_metrics:
-        target_asl = float(style.editing_metrics["average_shot_length_sec"])
-        pacing_rule = f"3. PACING: Target ~{target_asl:.1f}s average shot length to match the reference style profile."
+        len_hint = f" and total output duration of ~{eff_target:.0f}s (available raw footage: ~{total_avail:.0f}s)" if eff_target > 0 else ""
+        pacing_rule = (
+            f"3. PACING, LENGTH & CUT RESTRAINT:\n"
+            f"   - Target ~{eff_asl:.1f}s average shot length{len_hint} matching the reference style.\n"
+            f"   - DO NOT over-cut or trim clips short unnecessarily — keep each chosen clip at its FULL natural duration (0.0s -> end_time) unless trimming dead air.\n"
+            f"   - When individual raw clips are shorter than a long beat, group 2-4 complementary full uncut clips sequentially under that beat so total runtime hits ~{eff_target or 45:.0f}s."
+        )
     else:
-        pacing_rule = "3. PACING: Keep each shot concise and natural, typically 3.5 to 8.0 seconds."
+        pacing_rule = "3. PACING & CUT RESTRAINT: Prefer full natural clip durations without needless micro-cuts, typically 3.5 to 12.0 seconds per shot."
 
     if tc_info["has_timecodes"]:
-        total_sec = tc_info["total_target_seconds"]
+        total_sec = max(float(tc_info["total_target_seconds"]), eff_target) if eff_target > 0 else float(tc_info["total_target_seconds"])
         targets_str = "\n".join(
             f"   - {st['title']}: target duration {st['duration']:.0f}s ({st['start']:.0f}s - {st['end']:.0f}s)"
             for st in tc_info["scene_targets"]
         )
         timecode_section = f"""
-TIMECODE SPECIFICATIONS (Detected from Script):
+TIMECODE SPECIFICATIONS (Detected from Script / Reference Length):
 Target Total Video Duration: {total_sec:.0f} seconds ({total_sec / 60:.1f} minutes)
-The script specifies explicit timecode intervals for each section. Your edit plan MUST match these durations!
-For longer sections, construct a sequence of complementary shots from the available footage rather than compressing a 15-30s beat into a single short cut.
+Your edit plan MUST reach this total runtime cleanly!
+For longer beats, play clips in FULL (do not trim a 6s or 18s clip down to 2-3s!) or chain multiple complementary uncut clips rather than stopping short.
 
 Scene Targets:
 {targets_str}
 """
-        pacing_rule = f"""3. PACING & TOTAL DURATION:
-   - Aim for the script's target total duration of ~{total_sec:.0f}s ({total_sec/60:.1f} minutes).
-   - Fulfill each section's target duration using well-paced shot sequences."""
+        pacing_rule = f"""3. PACING, TARGET LENGTH & CUT RESTRAINT:
+   - Aim for the target total duration of ~{total_sec:.0f}s ({total_sec/60:.1f} minutes) while targeting ~{eff_asl:.1f}s average shot length when clips permit.
+   - DO NOT trim or chop clips unnecessarily — use full uncut clips (`0.0s -> end_time`) whenever they fit naturally."""
 
     beats = _extract_script_beats(script)
     active_beats = [
@@ -588,9 +718,9 @@ DYNAMIC SEQUENCE & EDITORIAL RULES:
 1. Cover every active beat below in exact chronological order from start to finish:
 {beat_checklist}
    - Match each beat to the most visually and aurally relevant scene(s) from AVAILABLE SCENES (and prioritize VIDEO RAG matches when provided).
-   - Strictly use ONLY real source_file paths and valid time ranges from AVAILABLE SCENES (or "__BLANK__" for intentional blank placeholders).
+   - Strictly use ONLY real source_file paths and valid time ranges within each clip's actual duration shown in AVAILABLE SCENES (NEVER set `source_end` beyond a clip's actual `end_time` — instead chain multiple distinct clips sequentially to match longer target durations).
    - Do NOT invent filenames, and avoid repeating the exact same shot back-to-back unless extending a single beat.
-2. CRITICAL ORDER: The `order` of instructions MUST advance strictly forward following the script beats.
+2. CRITICAL ORDER & NO DUPLICATE CLIPS: The `order` of instructions MUST advance strictly forward following the script beats and Reference Scene Sequence (if present). Do NOT repeat the same source clip or overlapping time range back-and-forth (never bounce Clip A -> Clip B -> Clip A -> Clip B). Use each distinct raw clip cleanly ONCE in chronological flow.
 {pacing_rule}
 4. Return ONLY a valid JSON object with this exact structure (no markdown fences or extra text):
 {{
@@ -726,6 +856,142 @@ def _parse_response(raw: str, available_scenes: list[VideoScene] | None = None) 
     )
 
 
+def _enforce_duration_and_avoid_overcut(
+    plan: EditPlan,
+    scenes: list[VideoScene],
+    style: VideoStyle | None = None,
+    target_duration: float | None = None,
+) -> EditPlan:
+    """Merge consecutive redundant splits and match target/reference video length without needless trimming."""
+    if not plan.instructions or not scenes:
+        return plan
+
+    pacing = _resolve_style_pacing_targets(scenes, style=style, target_duration=target_duration)
+    eff_target = float(pacing["eff_target"])
+
+    def _clip_key(p: str) -> str:
+        return os.path.normcase(os.path.normpath(p)) if p else ""
+
+    clip_max_end = _get_clip_max_durations(scenes)
+    unique_clips: list[VideoScene] = []
+    seen_keys: set[str] = set()
+    for s in scenes:
+        k = _clip_key(s.source_file)
+        if not k:
+            continue
+        if k not in seen_keys:
+            seen_keys.add(k)
+            unique_clips.append(s)
+
+    # 0. Clamp each instruction to its source clip's true physical duration so out-of-bounds LLM timestamps never inflate runtime
+    clamped: list[EditInstruction] = []
+    for instr in plan.instructions:
+        item = instr.model_copy()
+        if not item.is_placeholder:
+            k = _clip_key(item.source_file)
+            max_end = clip_max_end.get(k, 0.0)
+            if max_end > 0:
+                item.source_start = max(0.0, min(float(item.source_start), max(0.0, max_end - 0.5)))
+                item.source_end = max(item.source_start + 0.5, min(float(item.source_end), max_end))
+        clamped.append(item)
+
+    # 1. Merge consecutive cuts AND eliminate non-consecutive overlapping duplicate repeats of the same clip
+    merged: list[EditInstruction] = []
+    used_intervals: dict[str, list[tuple[float, float]]] = {}
+    for instr in clamped:
+        if (
+            merged
+            and not instr.is_placeholder
+            and not merged[-1].is_placeholder
+            and _clip_key(merged[-1].source_file) == _clip_key(instr.source_file)
+            and float(instr.source_start) <= float(merged[-1].source_end) + 0.75
+            and float(instr.source_end) >= float(merged[-1].source_start)
+        ):
+            merged[-1].source_start = min(float(merged[-1].source_start), float(instr.source_start))
+            merged[-1].source_end = max(float(merged[-1].source_end), float(instr.source_end))
+            k = _clip_key(merged[-1].source_file)
+            used_intervals.setdefault(k, [])
+            if used_intervals[k]:
+                used_intervals[k][-1] = (float(merged[-1].source_start), float(merged[-1].source_end))
+            continue
+
+        if not instr.is_placeholder:
+            k = _clip_key(instr.source_file)
+            s_a, s_b = float(instr.source_start), float(instr.source_end)
+            dur_i = max(0.5, s_b - s_a)
+            is_dup = False
+            for prev_a, prev_b in used_intervals.get(k, []):
+                ov = max(0.0, min(s_b, prev_b) - max(s_a, prev_a))
+                if ov >= 0.4 * dur_i:
+                    is_dup = True
+                    break
+            if is_dup:
+                continue
+            used_intervals.setdefault(k, []).append((s_a, s_b))
+
+        merged.append(instr.model_copy())
+
+    # 2. If target/reference duration is known and plan is noticeably shorter, avoid trimming & append unused footage
+    if eff_target > 0:
+        cur_dur = sum(max(0.5, float(i.source_end) - float(i.source_start)) for i in merged)
+
+        if cur_dur < 0.85 * eff_target:
+            for i in merged:
+                if cur_dur >= 0.94 * eff_target:
+                    break
+                if i.is_placeholder:
+                    continue
+                k = _clip_key(i.source_file)
+                max_end = clip_max_end.get(k, 0.0)
+                if max_end <= 0:
+                    continue
+                orig_dur = float(i.source_end) - float(i.source_start)
+                # Expand start to 0.0 if cut near start, and expand end toward clip's natural full length
+                if float(i.source_start) > 0.0 and float(i.source_start) <= 2.5 and cur_dur < 0.94 * eff_target:
+                    gain = min(float(i.source_start), max(0.0, eff_target - cur_dur))
+                    i.source_start = round(float(i.source_start) - gain, 2)
+                    cur_dur += gain
+                if float(i.source_end) < max_end and cur_dur < 0.94 * eff_target:
+                    room = max(0.0, eff_target - cur_dur)
+                    gain = min(max_end - float(i.source_end), room)
+                    if gain >= 0.5:
+                        i.source_end = round(float(i.source_end) + gain, 2)
+                        cur_dur += gain
+                if float(i.source_end) - float(i.source_start) > orig_dur + 0.4:
+                    i.reason = f"{i.reason} (extended naturally to preserve flow)".strip()
+
+        if cur_dur < 0.82 * eff_target:
+            used_keys = {_clip_key(i.source_file) for i in merged if not i.is_placeholder}
+            for s in unique_clips:
+                if cur_dur >= 0.94 * eff_target:
+                    break
+                k = _clip_key(s.source_file)
+                if k in used_keys:
+                    continue
+                max_end = clip_max_end.get(k, float(s.end_time or 0.0))
+                if max_end < 1.0:
+                    continue
+                take_end = min(max_end, max(1.5, eff_target - cur_dur + 1.0)) if (max_end > (eff_target - cur_dur) + 2.0) else max_end
+                section_label = merged[-1].script_section if merged else "Story Continuation"
+                merged.append(
+                    EditInstruction(
+                        order=len(merged) + 1,
+                        source_file=s.source_file,
+                        source_start=0.0,
+                        source_end=round(take_end, 2),
+                        script_section=section_label,
+                        reason=f"Full clip continuation matching target runtime (~{eff_target:.0f}s): {(s.visual_description or '')[:60]}",
+                    )
+                )
+                used_keys.add(k)
+                cur_dur += take_end
+
+    for idx, instr in enumerate(merged, start=1):
+        instr.order = idx
+    plan.instructions = merged
+    return plan
+
+
 def plan_edit(
     scenes: list[VideoScene],
     script: str | None = None,
@@ -762,6 +1028,7 @@ def plan_edit(
             rag_scenes: list[VideoScene] = []
             seen_ids = set()
 
+            used_rag_files: set[str] = set()
             for beat_title, beat_text in beats:
                 if skip_beats and any(s.lower() in beat_title.lower() for s in skip_beats):
                     continue
@@ -770,12 +1037,18 @@ def plan_edit(
                     continue
 
                 query = f"{beat_title}: {beat_text[:300]}"
-                matched = vector_store.retrieve_scenes(query, top_k=cfg.rag_top_k)
+                matched = vector_store.retrieve_scenes(query, top_k=cfg.rag_top_k, exclude_scene_ids=seen_ids)
+                if not matched:
+                    matched = vector_store.retrieve_scenes(query, top_k=cfg.rag_top_k)
+                # Prefer clips not yet assigned to earlier beats so beats do not repeat the same video
+                fresh = [s for s in matched if s.source_file not in used_rag_files] or matched
                 labels = []
-                for s in matched:
+                for s in fresh:
                     if s.scene_id not in seen_ids:
                         rag_scenes.append(s)
                         seen_ids.add(s.scene_id)
+                    if s.source_file:
+                        used_rag_files.add(s.source_file)
                     labels.append(f"Scene {s.scene_id} [{os.path.basename(s.source_file)} {s.start_time:.1f}s-{s.end_time:.1f}s]")
                 if labels:
                     suggestions_lines.append(f"  • {beat_title} → Top matches: {', '.join(labels[:3])}")
@@ -802,6 +1075,7 @@ def plan_edit(
         blank_beats=blank_beats,
         skip_beats=skip_beats,
         style=style,
+        target_duration=target_duration,
     )
     console.print(f"🤖 Planning edit... (iteration {iteration}/{cfg.max_iterations})")
 
@@ -830,10 +1104,28 @@ def plan_edit(
 
         if not plan.instructions:
             console.print("   [yellow]⚠ LLM returned no instructions, using keyword fallback[/yellow]")
-            plan = _keyword_fallback(scenes, script, vector_store=vector_store, blank_beats=blank_beats, skip_beats=skip_beats, style=style)
+            plan = _keyword_fallback(
+                scenes,
+                script,
+                vector_store=vector_store,
+                blank_beats=blank_beats,
+                skip_beats=skip_beats,
+                style=style,
+                target_duration=target_duration,
+            )
     except Exception as e:
         console.print(f"   [yellow]⚠ LLM planning failed ({e}), using keyword fallback[/yellow]")
-        plan = _keyword_fallback(scenes, script, vector_store=vector_store, blank_beats=blank_beats, skip_beats=skip_beats, style=style)
+        plan = _keyword_fallback(
+            scenes,
+            script,
+            vector_store=vector_store,
+            blank_beats=blank_beats,
+            skip_beats=skip_beats,
+            style=style,
+            target_duration=target_duration,
+        )
+
+    plan = _enforce_duration_and_avoid_overcut(plan, scenes, style=style, target_duration=target_duration)
 
     total_duration = sum(
         instr.source_end - instr.source_start for instr in plan.instructions

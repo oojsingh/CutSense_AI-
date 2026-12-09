@@ -242,6 +242,7 @@ class EditJobRequest(BaseModel):
     music_fade_in: float = 2.0
     music_fade_out: float = 3.0
     music_loop: bool = True
+    keep_raw_audio: bool = True
 
 
 class StyleAnalyzeRequest(BaseModel):
@@ -267,6 +268,7 @@ class TimelineRenderRequest(BaseModel):
     music_fade_in: float = 2.0
     music_fade_out: float = 3.0
     music_loop: bool = True
+    keep_raw_audio: bool = True
 
 
 class TimelineScriptRequest(BaseModel):
@@ -511,6 +513,7 @@ def api_edit_start(req: EditJobRequest) -> dict[str, Any]:
                 audio_tracks=audio_tracks,
                 target_duration=req.target_duration,
                 vibe=req.vibe,
+                keep_raw_audio=req.keep_raw_audio,
                 event_callback=lambda ev, pl: _append_event(job_id, ev, pl),
             )
             with _JOBS_LOCK:
@@ -951,7 +954,13 @@ def api_timeline_render(req: TimelineRenderRequest) -> dict[str, Any]:
         _update_job(job_id, status="running", stage="rendering_timeline")
 
         try:
-            render_video(source_files, plan, str(render_target), audio_tracks=audio_tracks)
+            render_video(
+                source_files,
+                plan,
+                str(render_target),
+                audio_tracks=audio_tracks,
+                keep_raw_audio=req.keep_raw_audio,
+            )
             if same_as_input and render_target.is_file():
                 os.replace(str(render_target), str(safe_out))
             rel_out = _rel_path(safe_out)

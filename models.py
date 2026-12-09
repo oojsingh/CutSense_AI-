@@ -118,6 +118,8 @@ class VideoStyle(BaseModel):
     audio_pacing: StyleDimension | None = None          # dialogue/silence/music ratio
     # Concrete guidelines
     editing_rules: list[str] = Field(default_factory=list) # actionable rules to emulate this style
+    narrative_beats: list[dict[str, Any]] = Field(default_factory=list)  # ordered story acts/beats from reference video
+    reference_scenes: list[dict[str, Any]] = Field(default_factory=list)  # raw-style timestamped VideoScene records
     # Quantitative measurements
     editing_metrics: dict[str, Any] = Field(default_factory=dict)
     transitions: list[TransitionEvent] = Field(default_factory=list)
@@ -145,10 +147,13 @@ class VideoStyle(BaseModel):
                     lines.append(f"    → {d.notes}")
 
         if self.editing_metrics:
+            total_dur = self.editing_metrics.get("total_duration_sec")
             asl = self.editing_metrics.get("average_shot_length_sec")
             cpm = self.editing_metrics.get("cuts_per_minute")
             pace_cat = self.editing_metrics.get("pacing_category")
             parts = []
+            if total_dur is not None:
+                parts.append(f"Target Runtime: ~{float(total_dur):.1f}s")
             if asl is not None:
                 parts.append(f"Target ASL: ~{asl:.1f}s/shot")
             if cpm is not None:
@@ -161,6 +166,29 @@ class VideoStyle(BaseModel):
                 parts.append(f"Transitions: {t_summary}")
             if parts:
                 lines.append(f"  • Rhythm Metrics: {', '.join(parts)}")
+
+        if self.narrative_beats:
+            lines.append("\nREFERENCE NARRATIVE BEAT PROGRESSION:")
+            for idx, nb in enumerate(self.narrative_beats, start=1):
+                role = nb.get("role") or nb.get("act") or f"Beat {idx}"
+                focus = nb.get("visual_focus") or nb.get("description") or ""
+                tone = nb.get("emotional_tone") or ""
+                dur = nb.get("duration_sec")
+                dur_part = f" (~{float(dur):.1f}s)" if dur else ""
+                tone_part = f" [{tone}]" if tone else ""
+                lines.append(f"  {idx}. {role}{dur_part}{tone_part}: {focus}")
+
+        if self.reference_scenes:
+            lines.append("\nREFERENCE VIDEO SCENE-BY-SCENE BREAKDOWN:")
+            for sc in self.reference_scenes[:25]:
+                st = float(sc.get("start_time", 0.0))
+                en = float(sc.get("end_time", 0.0))
+                vis = str(sc.get("visual_description") or "").strip()
+                if len(vis) > 150:
+                    vis = vis[:150].rsplit(" ", 1)[0] + "..."
+                dlg = str(sc.get("dialogue") or "").strip()
+                dlg_part = f" | dialogue: \"{dlg[:80]}\"" if dlg else ""
+                lines.append(f"  Scene [{st:.1f}s - {en:.1f}s]: {vis}{dlg_part}")
 
         if self.editing_rules:
             lines.append("\nRULES TO EMULATE THIS EDITING STYLE:")
@@ -268,6 +296,24 @@ class VideoStyle(BaseModel):
             for idx, rule in enumerate(self.editing_rules, 1):
                 clean_rule = rule.lstrip("- 0123456789.")
                 lines.append(f"{idx}. {clean_rule}")
+            lines.append("")
+
+        if self.reference_scenes:
+            lines.extend([
+                "---",
+                "",
+                "## 5. 🎞️ Reference Scene-by-Scene Analysis",
+                "",
+            ])
+            for sc in self.reference_scenes:
+                st = float(sc.get("start_time", 0.0))
+                en = float(sc.get("end_time", 0.0))
+                mood = sc.get("mood") or "neutral"
+                vis = str(sc.get("visual_description") or "").strip()
+                dlg = str(sc.get("dialogue") or "").strip()
+                lines.append(f"- **[{st:.1f}s – {en:.1f}s]** (*{mood}*): {vis}")
+                if dlg:
+                    lines.append(f"  - Dialogue: \"{dlg}\"")
             lines.append("")
 
         return "\n".join(lines)

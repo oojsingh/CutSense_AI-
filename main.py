@@ -276,6 +276,7 @@ def run_pipeline(
     target_duration: float | None = None,
     vibe: str | None = None,
     adaptive_fps: bool | None = None,
+    keep_raw_audio: bool | None = None,
     event_callback: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> int:
     """Run the full edi pipeline. Returns exit code."""
@@ -579,6 +580,16 @@ def run_pipeline(
         except Exception as e:
             console.print(f"   [yellow]⚠ Early coverage check warning: {e}[/yellow]")
 
+    # Ask interactive CLI user whether raw video audio should be kept before rendering
+    resolved_keep_raw_audio = True if keep_raw_audio is None else bool(keep_raw_audio)
+    if keep_raw_audio is None and not dry_run and not plan_only:
+        if sys.stdin and hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
+            try:
+                ans = input("\n🔊 Keep original audio from the raw videos? [Y/n]: ").strip().lower()
+                resolved_keep_raw_audio = ans not in ("n", "no", "false", "0")
+            except (EOFError, KeyboardInterrupt):
+                resolved_keep_raw_audio = True
+
     # Step 4-6: Closed loop
     feedback: str | None = None
     iteration = 0
@@ -597,6 +608,7 @@ def run_pipeline(
             blank_beats=blank_beats,
             skip_beats=skip_beats,
             style=active_style,
+            target_duration=target_duration,
         )
         _emit("plan_ready", {"iteration": iteration, "plan": plan.model_dump()})
         end_script = build_end_video_script(plan, all_scenes, script_text=script_text)
@@ -615,7 +627,14 @@ def run_pipeline(
 
         output = output_path if iteration == 1 else f"output_iter{iteration}.mp4"
         _emit("stage", {"stage": "rendering", "iteration": iteration, "output_path": output})
-        render_video(video_paths, plan, output, crossfade=cfg.crossfade, audio_tracks=audio_tracks)
+        render_video(
+            video_paths,
+            plan,
+            output,
+            crossfade=cfg.crossfade,
+            audio_tracks=audio_tracks,
+            keep_raw_audio=resolved_keep_raw_audio,
+        )
         _emit("rendered", {"iteration": iteration, "output_path": output})
 
         if no_loop:
@@ -632,6 +651,7 @@ def run_pipeline(
             blank_beats=blank_beats,
             style=active_style,
             skip_beats=skip_beats,
+            target_duration=target_duration,
         )
         final_result = result
         _emit("review_result", {"iteration": iteration, "review": result.model_dump(), "output_path": output})
@@ -790,6 +810,12 @@ def main() -> None:
         help="Loop background music to fill the full video duration (default: True)",
     )
     parser.add_argument(
+        "--raw-audio",
+        choices=["ask", "keep", "mute"],
+        default="ask",
+        help="Whether to keep original audio from the raw videos: ask (prompt), keep, mute (default: ask)",
+    )
+    parser.add_argument(
         "--audio",
         dest="extra_audio",
         nargs="*",
@@ -858,6 +884,12 @@ def main() -> None:
         ))
         console.print(f"🎵 Extra audio [{track_type}]: {path} (vol={vol:.2f})")
 
+    raw_audio_arg: bool | None = None
+    if args.raw_audio == "keep":
+        raw_audio_arg = True
+    elif args.raw_audio == "mute":
+        raw_audio_arg = False
+
     exit_code = run_pipeline(
         video_paths=video_paths,
         script=script_arg,
@@ -883,6 +915,7 @@ def main() -> None:
         target_duration=args.target_duration,
         vibe=args.vibe,
         adaptive_fps=args.adaptive_fps,
+        keep_raw_audio=raw_audio_arg,
     )
     sys.exit(exit_code)
 

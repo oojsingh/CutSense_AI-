@@ -40,10 +40,25 @@ def _is_similar_frame(desc_a: str, desc_b: str, threshold: float = 0.50) -> bool
     return sim >= threshold
 
 
-def _format_rendered_timeline(frame_descs: list[FrameDescription]) -> str:
-    """Group consecutive similar frames from rendered video into a clean shot timeline."""
+def _format_rendered_timeline(
+    frame_descs: list[FrameDescription],
+    optical_shots: list[dict] | None = None,
+) -> str:
+    """Group frames from rendered video into a clean shot timeline using optical cuts when available."""
     if not frame_descs:
         return "(No frames extracted from rendered video)"
+
+    if optical_shots:
+        lines: list[str] = []
+        for idx, sh in enumerate(optical_shots, 1):
+            s_t = float(sh.get("start_time", 0.0))
+            e_t = float(sh.get("end_time", s_t + 1.0))
+            matched = [fd.description.strip() for fd in frame_descs if s_t - 0.15 <= fd.timestamp <= e_t + 0.15]
+            rep_desc = matched[0] if matched else frame_descs[min(idx - 1, len(frame_descs) - 1)].description.strip()
+            s_start = format_timestamp(s_t)
+            s_end = format_timestamp(e_t)
+            lines.append(f"  Shot {idx} [{s_start} - {s_end}] ({s_t:.1f}s - {e_t:.1f}s): {rep_desc}")
+        return "\n".join(lines)
 
     shots: list[dict] = []
     for fd in frame_descs:
@@ -53,13 +68,13 @@ def _format_rendered_timeline(frame_descs: list[FrameDescription]) -> str:
             shots.append({"start": t, "end": t + 1.0, "desc": desc, "count": 1})
         else:
             prev = shots[-1]
-            if _is_similar_frame(prev["desc"], desc):
+            if _is_similar_frame(prev["desc"], desc, threshold=0.30):
                 prev["end"] = t + 1.0
                 prev["count"] += 1
             else:
                 shots.append({"start": t, "end": t + 1.0, "desc": desc, "count": 1})
 
-    lines: list[str] = []
+    lines = []
     for idx, s in enumerate(shots, 1):
         s_start = format_timestamp(s["start"])
         s_end = format_timestamp(s["end"])
@@ -74,6 +89,7 @@ def _build_prompt(
     blank_beats: set[str] | None = None,
     style: VideoStyle | None = None,
     skip_beats: set[str] | None = None,
+    target_duration: float | None = None,
 ) -> str:
     blank_note = ""
     if blank_beats:
@@ -94,15 +110,24 @@ Do NOT penalize their absence.
 
     pacing_target = "3 to 8 seconds"
     style_note = ""
+    ref_dur = float(target_duration) if (target_duration and target_duration > 0) else None
     if style:
         asl = style.editing_metrics.get("average_shot_length_sec") if style.editing_metrics else None
+        if ref_dur is None and style.editing_metrics and style.editing_metrics.get("total_duration_sec"):
+            ref_dur = float(style.editing_metrics["total_duration_sec"])
+        ref_shots = style.editing_metrics.get("shot_count") if style.editing_metrics else None
         if asl:
             pacing_target = f"~{float(asl):.1f}s average shot length (per reference style)"
+        dur_str = f" | Target Total Duration: ~{ref_dur:.1f}s" if ref_dur else ""
+        shot_str = f" | Reference Shot Count: ~{ref_shots}" if ref_shots else ""
+        dur_eval = f"total duration (~{ref_dur:.0f}s), " if ref_dur else ""
+        arc_str = f"\nReference Narrative Arc: {style.narrative_arc.value}" if style.narrative_arc else ""
+        tone_str = f"\nReference Emotional Tone: {style.emotional_tone.value}" if style.emotional_tone else ""
         style_note = f"""
 REFERENCE STYLE GUIDELINES:
-Target Editing Rhythm: {style.editing_rhythm.value if style.editing_rhythm else 'Standard'}
+Target Editing Rhythm: {style.editing_rhythm.value if style.editing_rhythm else 'Standard'}{dur_str}{shot_str}{arc_str}{tone_str}
 Target Summary: {style.summary}
-Evaluate pacing and tonal flow with respect to these target style guidelines.
+Evaluate pacing, {dur_eval}narrative alignment, and tonal flow with respect to these target style guidelines — prefer fewer unnecessary cuts over overly fragmented short cuts.
 """
 
     has_script = bool(script and script.strip())
@@ -298,6 +323,7 @@ def review_video(
     blank_beats: set[str] | None = None,
     style: VideoStyle | None = None,
     skip_beats: set[str] | None = None,
+    target_duration: float | None = None,
 ) -> ReviewResult:
     """Review rendered video against script/storyboard (or freeform quality rubric) using Ollama vision + LLM."""
     cfg = Config()
@@ -323,14 +349,16 @@ def review_video(
         review_fps = fps
 
     # Extract frames from rendered video (motion-adaptive by default for fast-cut coverage)
+    optical_shots: list[dict] | None = None
     if fps is None and cfg.adaptive_fps:
         try:
-            frames, _ = extract_frames_adaptive(
+            frames, dynamics = extract_frames_adaptive(
                 rendered_video,
                 min_fps=0.33,
                 max_fps=2.5,
                 max_frames=90,
             )
+            optical_shots = dynamics.get("shots") if isinstance(dynamics, dict) else None
         except Exception:
             frames = extract_frames(rendered_video, fps=review_fps)
     else:
@@ -338,7 +366,7 @@ def review_video(
     frame_descs = analyze_frames(frames, model=model)
     cleanup_frames()
 
-    timeline_text = _format_rendered_timeline(frame_descs)
+    timeline_text = _format_rendered_timeline(frame_descs, optical_shots=optical_shots)
     prompt = _build_prompt(
         script,
         timeline_text,
@@ -346,6 +374,7 @@ def review_video(
         blank_beats=blank_beats,
         style=style,
         skip_beats=skip_beats,
+        target_duration=target_duration,
     )
 
     resp = requests.post(

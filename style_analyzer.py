@@ -46,7 +46,7 @@ from models import (
     VideoScene,
     VideoStyle,
 )
-from scene_builder import build_scenes
+from scene_builder import build_scenes, format_scenes_text
 from transcriber import transcribe
 from visual_analyzer import analyze_frames, format_timestamp
 
@@ -332,6 +332,7 @@ REQUIRED ANALYSIS DIMENSIONS:
 8. AUDIO PACING: Dialogue vs ambient silence vs musical rhythm, breathing room.
 9. DIRECTORIAL SUMMARY: 2-3 sentence overarching aesthetic thesis.
 10. EDITING RULES: 3 to 5 precise, prescriptive, numbered instructions that an editor must follow to faithfully reproduce this exact editing and storytelling style.
+11. NARRATIVE BEATS: Ordered sequence of major narrative beats/acts from start to finish of the video so another edit can mirror its exact storytelling progression.
 
 OUTPUT FORMAT:
 Respond ONLY with a valid JSON object matching this schema exactly (no markdown formatting outside JSON):
@@ -382,6 +383,14 @@ Respond ONLY with a valid JSON object matching this schema exactly (no markdown 
     "<Rule 2: specific guidance on shot sequencing and framing>",
     "<Rule 3: specific guidance on emotional tone and transitions>",
     "<Rule 4: specific guidance on audio/dialogue timing>"
+  ],
+  "narrative_beats": [
+    {{
+      "role": "<e.g. Opening Hook / Social Context / Turning Point / Quiet Resolution>",
+      "visual_focus": "<what is shown and framing progression in this beat>",
+      "emotional_tone": "<tone/energy>",
+      "duration_sec": <float seconds>
+    }}
   ]
 }}"""
 
@@ -500,6 +509,13 @@ def _parse_style_response(
             "Allow moments of ambient visual breathing room between high-density narrative beats.",
         ]
 
+    narrative_beats: list[dict[str, Any]] = []
+    raw_beats = data.get("narrative_beats", [])
+    if isinstance(raw_beats, list):
+        for nb in raw_beats:
+            if isinstance(nb, dict):
+                narrative_beats.append(nb)
+
     transition_objs = [TransitionEvent(**t) for t in (transitions or [])]
 
     return VideoStyle(
@@ -513,6 +529,7 @@ def _parse_style_response(
         emotional_tone=emotional_tone,
         audio_pacing=audio_pacing,
         editing_rules=rules,
+        narrative_beats=narrative_beats,
         editing_metrics=metrics,
         transitions=transition_objs,
         summary=summary,
@@ -679,8 +696,12 @@ def analyze_video_style(
     except Exception as e:
         console.print(f"   [yellow]⚠ Speech transcription skipped ({e})[/yellow]")
 
-    # Step 3: Variable-Pace Frame Extraction & Vision Analysis
-    cache_tag = "adaptive" if fps is None else f"{float(fps)}fps"
+    # Step 3: Variable-Pace Frame Extraction & Vision Analysis (matching raw footage ingestion)
+    if fps is None:
+        cache_tag = "adaptive"
+    else:
+        fps_f = float(fps)
+        cache_tag = f"{int(fps_f)}fps" if fps_f.is_integer() else f"{fps_f}fps"
     frame_cache_file = os.path.join(cache_dir, f"{stem}_{cache_tag}_{vision_model.replace(':', '_')}.json")
     frame_descs: list[FrameDescription] = []
 
@@ -708,24 +729,35 @@ def analyze_video_style(
             console.print(f"   3/5 Extracting frames at {float(fps)} fps...")
             frames = extract_frames(video_path, fps=float(fps))
         console.print(f"   4/5 Analyzing {len(frames)} keyframes with {vision_model}...")
-        frame_descs = analyze_frames(frames, model=vision_model, verbose=verbose)
+        frame_descs = analyze_frames(frames, model=vision_model, video_name=video_name, verbose=verbose)
         cleanup_frames()
-
-        # Cache frame descriptions
-        try:
-            with open(frame_cache_file, "w", encoding="utf-8") as f:
-                json.dump({
-                    "mtime": mtime,
-                    "frame_descriptions": [fd.model_dump() for fd in frame_descs],
-                }, f, indent=2)
-        except Exception:
-            pass
     else:
         console.print("   4/5 Visual analysis ready")
 
-    # Step 4: Build Optical-Aligned Shots & Compute Metrics
+    # Step 4: Build Optical-Aligned Shots (identical to raw video scene analysis) & Compute Metrics
     optical_shots = dynamics.get("shots") if dynamics else None
     shots = build_scenes(frame_descs, transcripts, source_file=video_path, cuts=optical_shots)
+
+    # Save raw-style scene cache + <stem>_descriptions.txt alongside Style DNA
+    try:
+        with open(frame_cache_file, "w", encoding="utf-8") as f:
+            json.dump({
+                "mtime": mtime,
+                "frame_descriptions": [fd.model_dump() for fd in frame_descs],
+                "scenes": [s.model_dump() for s in shots],
+            }, f, indent=2)
+    except Exception:
+        pass
+
+    ref_dir = os.path.dirname(video_path) or "."
+    ref_desc_file = os.path.join(ref_dir, f"{stem}_descriptions.txt")
+    try:
+        with open(ref_desc_file, "w", encoding="utf-8") as f:
+            f.write(format_scenes_text(shots))
+        console.print(f"   📝 [green]Reference scene descriptions saved to: {ref_desc_file}[/green]")
+    except Exception:
+        pass
+
     metrics = compute_editing_metrics(
         duration,
         shots,
@@ -768,6 +800,7 @@ def analyze_video_style(
         metrics,
         transitions=dynamics.get("transitions") if dynamics else None,
     )
+    style.reference_scenes = [s.model_dump() for s in shots]
 
     # Cache result
     try:

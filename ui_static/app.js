@@ -599,16 +599,18 @@ function repackVideoSequence(markModified = true) {
   });
 
   // Update audio stem spans (A1 dialogue + A2 music if chosen) to match packed video timeline
+  const rawAudioMode = $("edit-raw-audio-mode") ? $("edit-raw-audio-mode").value : "ask";
+  const isMutedRaw = rawAudioMode === "mute";
   const musicPath = $("edit-music-select") ? $("edit-music-select").value : "";
   const nonAudio = state.clips.filter((c) => c.track !== "A1" && c.track !== "A2");
   if (vClips.length > 0 && cursor > 0) {
     nonAudio.push({
       id: `a1_${Date.now()}`,
       track: "A1",
-      name: "Composite Dialogue / Source Audio",
+      name: isMutedRaw ? "Raw Video Audio [MUTED]" : "Composite Dialogue / Source Audio",
       start: 0,
       duration: cursor,
-      desc: "Preserved original clip dialogue stem",
+      desc: isMutedRaw ? "Raw clip audio will be muted during render" : "Preserved original clip dialogue stem",
     });
     if (musicPath) {
       nonAudio.push({
@@ -1040,6 +1042,9 @@ async function renderTimelineChanges() {
     return;
   }
 
+  const keepRawAudio = await resolveKeepRawAudioChoice();
+  if (keepRawAudio === null) return;
+
   let outName = $("cfg-output").value.trim() || "output_timeline_edit.mp4";
   if (!outName.toLowerCase().endsWith(".mp4")) outName += ".mp4";
   if (state.activeVideoPath && outName === state.activeVideoPath) {
@@ -1078,6 +1083,7 @@ async function renderTimelineChanges() {
         music_fade_in: Number($("edit-fade-in").value) || 2.0,
         music_fade_out: Number($("edit-fade-out").value) || 3.0,
         music_loop: $("edit-music-loop").checked,
+        keep_raw_audio: keepRawAudio,
       }),
     });
 
@@ -1165,13 +1171,14 @@ function populateTimelineFromPlan(plan) {
   });
 
   if (cursor > 0) {
+    const isMutedRaw = $("edit-raw-audio-mode") && $("edit-raw-audio-mode").value === "mute";
     nextClips.push({
       id: `a1_${Date.now()}`,
       track: "A1",
-      name: "Composite Dialogue / Source Audio",
+      name: isMutedRaw ? "Raw Video Audio [MUTED]" : "Composite Dialogue / Source Audio",
       start: 0,
       duration: cursor,
-      desc: "Preserved original clip dialogue stem",
+      desc: isMutedRaw ? "Raw clip audio will be muted during render" : "Preserved original clip dialogue stem",
     });
     const musicPath = $("edit-music-select").value;
     if (musicPath) {
@@ -1199,9 +1206,12 @@ function populateTimelineFromPlan(plan) {
 function toWorkspaceRel(pathStr) {
   if (!pathStr) return "";
   const norm = String(pathStr).replace(/\\/g, "/");
+  const ediIdx = norm.lastIndexOf("/edi/");
+  if (ediIdx !== -1) return norm.slice(ediIdx + 5);
   const idx = norm.indexOf("/vari/");
   if (idx !== -1) return norm.slice(idx + 1);
   if (norm.includes("edi_temp/")) return norm.slice(norm.indexOf("edi_temp/"));
+  if (!/^[A-Za-z]:\//.test(norm) && !norm.startsWith("/")) return norm;
   return norm.split("/").pop();
 }
 
@@ -1394,7 +1404,8 @@ async function pollStyleJob() {
       $("style-stage-pill").textContent = "Complete";
       renderStyleDashboard(data.result);
       await loadWorkspace();
-      showToast("Style DNA analysis complete");
+      await loadCachedFootage();
+      showToast("Style DNA & reference scene breakdown complete");
     } else if (data.status === "failed") {
       clearInterval(state.stylePollTimer);
       state.stylePollTimer = null;
@@ -1501,6 +1512,34 @@ function renderStyleDashboard(payload) {
       <div style="font-size:0.76rem;color:var(--ink-secondary);line-height:1.45;">${esc(d.notes)}</div>
     </div>
   `).join("");
+
+  // Reference narrative beats + scene-by-scene breakdown
+  const refBeats = style.narrative_beats || [];
+  const refScenes = style.reference_scenes || [];
+  if ($("style-scenes-count")) {
+    $("style-scenes-count").textContent = `${refScenes.length} Scenes · ${refBeats.length} Beats`;
+  }
+  if ($("style-reference-beats")) {
+    $("style-reference-beats").innerHTML = refBeats.map((nb, idx) => `
+      <span class="tag-chip" style="background:var(--marigold-soft);color:#8A5808;padding:4px 10px;">
+        ${idx + 1}. ${esc(nb.role || "Beat")}${nb.duration_sec ? ` (~${Number(nb.duration_sec).toFixed(1)}s)` : ""}
+      </span>
+    `).join("");
+  }
+  if ($("style-reference-scenes")) {
+    $("style-reference-scenes").innerHTML = refScenes.length
+      ? refScenes.map((sc, idx) => `
+        <div class="dim-craft-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <strong style="font-size:0.82rem;">Ref Scene ${idx + 1} [${Number(sc.start_time || 0).toFixed(1)}s – ${Number(sc.end_time || 0).toFixed(1)}s]</strong>
+            <span class="tag-chip" style="background:var(--indigo-soft);color:var(--indigo);">${esc(sc.mood || "neutral")}</span>
+          </div>
+          <div style="font-size:0.76rem;color:var(--ink-secondary);line-height:1.45;">${esc(sc.visual_description || "")}</div>
+          ${sc.dialogue ? `<div style="font-size:0.74rem;color:var(--jade);margin-top:5px;font-style:italic;">"${esc(sc.dialogue)}"</div>` : ""}
+        </div>
+      `).join("")
+      : `<div style="color:var(--ink-muted);font-size:0.8rem;">Re-run Style Analysis to populate timestamped scene descriptions for this reference video.</div>`;
+  }
 }
 
 $("btn-apply-style").addEventListener("click", () => {
@@ -1565,12 +1604,51 @@ function appendLog(el, line) {
   el.scrollTop = el.scrollHeight;
 }
 
+function resolveKeepRawAudioChoice() {
+  const modeEl = $("edit-raw-audio-mode");
+  const mode = modeEl ? modeEl.value : "ask";
+  if (mode === "keep") return Promise.resolve(true);
+  if (mode === "mute") return Promise.resolve(false);
+
+  return new Promise((resolve) => {
+    const modal = $("raw-audio-modal");
+    if (!modal) {
+      resolve(true);
+      return;
+    }
+    const finish = (choice) => {
+      modal.classList.remove("open");
+      $("btn-raw-audio-keep").onclick = null;
+      $("btn-raw-audio-mute").onclick = null;
+      $("btn-raw-audio-cancel").onclick = null;
+      $("btn-raw-audio-close").onclick = null;
+      if (choice !== null && modeEl) {
+        modeEl.value = choice ? "keep" : "mute";
+        if (getVideoClipsOrdered().length > 0) repackVideoSequence(false);
+      }
+      resolve(choice);
+    };
+    $("btn-raw-audio-keep").onclick = () => finish(true);
+    $("btn-raw-audio-mute").onclick = () => finish(false);
+    $("btn-raw-audio-cancel").onclick = () => finish(null);
+    $("btn-raw-audio-close").onclick = () => finish(null);
+    modal.classList.add("open");
+  });
+}
+
 async function startEditPipeline(dryRun = false, customOutput = null, planOnly = false) {
   const selectedPaths = Array.from(state.selectedMediaPaths);
   if (!selectedPaths.length) {
     showToast("Select at least one folder or clip in the Media Bin (Studio NLE)");
     switchPage("studio");
     return;
+  }
+
+  let keepRawAudio = true;
+  if (!dryRun && !planOnly) {
+    const choice = await resolveKeepRawAudioChoice();
+    if (choice === null) return;
+    keepRawAudio = choice;
   }
 
   const autoBeat = $("edit-auto-beat").checked || !$("script-textarea").value.trim();
@@ -1623,6 +1701,7 @@ async function startEditPipeline(dryRun = false, customOutput = null, planOnly =
     music_fade_in: Number($("edit-fade-in").value) || 2.0,
     music_fade_out: Number($("edit-fade-out").value) || 3.0,
     music_loop: $("edit-music-loop").checked,
+    keep_raw_audio: keepRawAudio,
   };
 
   try {
@@ -1826,6 +1905,9 @@ $("btn-download-end-script").addEventListener("click", () => {
 $("edit-music-select").addEventListener("change", () => {
   if (getVideoClipsOrdered().length > 0) repackVideoSequence(false);
 });
+$("edit-raw-audio-mode").addEventListener("change", () => {
+  if (getVideoClipsOrdered().length > 0) repackVideoSequence(false);
+});
 
 // ===========================================================================
 // RENDER MASTER MODAL
@@ -1833,6 +1915,9 @@ $("edit-music-select").addEventListener("change", () => {
 
 $("btn-open-render-modal").addEventListener("click", () => {
   $("modal-output-name").value = $("cfg-output").value || "output_ui.mp4";
+  if ($("modal-raw-audio") && $("edit-raw-audio-mode")) {
+    $("modal-raw-audio").value = $("edit-raw-audio-mode").value;
+  }
   $("export-modal").classList.add("open");
 });
 $("btn-close-modal").addEventListener("click", () => $("export-modal").classList.remove("open"));
@@ -1840,6 +1925,9 @@ $("btn-cancel-modal").addEventListener("click", () => $("export-modal").classLis
 $("btn-modal-preview-script").addEventListener("click", () => {
   const outName = $("modal-output-name").value.trim() || "output_ui.mp4";
   $("cfg-output").value = outName;
+  if ($("modal-raw-audio") && $("edit-raw-audio-mode")) {
+    $("edit-raw-audio-mode").value = $("modal-raw-audio").value;
+  }
   $("export-modal").classList.remove("open");
   switchPage("planner");
   startEditPipeline(false, outName, true);
@@ -1847,6 +1935,9 @@ $("btn-modal-preview-script").addEventListener("click", () => {
 $("btn-modal-start-render").addEventListener("click", () => {
   const outName = $("modal-output-name").value.trim() || "output_ui.mp4";
   $("cfg-output").value = outName;
+  if ($("modal-raw-audio") && $("edit-raw-audio-mode")) {
+    $("edit-raw-audio-mode").value = $("modal-raw-audio").value;
+  }
   $("export-modal").classList.remove("open");
   switchPage("planner");
   startEditPipeline(false, outName, false);

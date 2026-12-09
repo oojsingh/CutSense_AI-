@@ -459,6 +459,15 @@
           </div>
           <div id="style-dimensions" class="dim-cards-grid"></div>
         </div>
+
+        <div class="card-surface" id="style-scenes-card">
+          <div class="card-header-row">
+            <div class="card-title">Reference Scene-by-Scene &amp; Narrative Beats (Analyzed Like Raw Footage)</div>
+            <span id="style-scenes-count" class="tag-chip" style="background:var(--cobalt-soft);color:var(--cobalt);">0 Scenes</span>
+          </div>
+          <div id="style-reference-beats" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;"></div>
+          <div id="style-reference-scenes" class="dim-cards-grid"></div>
+        </div>
       </div>
     </section>
 
@@ -502,12 +511,12 @@
 
           <div id="auto-beat-options" class="form-grid-2" style="display:none;">
             <div>
-              <label class="inspector-label">Vibe / Creative Direction</label>
-              <input id="edit-auto-vibe" class="inspector-input" type="text" placeholder="e.g. energetic highlight, calm doc" />
+              <label class="inspector-label">Vibe / Narrative Override (Blank = Mirror Reference)</label>
+              <input id="edit-auto-vibe" class="inspector-input" type="text" placeholder="Blank = mirror reference video arc, else custom vibe..." />
             </div>
             <div>
-              <label class="inspector-label">Target Duration (seconds)</label>
-              <input id="edit-auto-duration" class="inspector-input" type="number" min="10" max="600" placeholder="Auto" />
+              <label class="inspector-label">Target Duration (s) (Blank = Match Reference)</label>
+              <input id="edit-auto-duration" class="inspector-input" type="number" min="10" max="600" placeholder="Match reference or auto" />
             </div>
           </div>
 
@@ -550,9 +559,19 @@
                 <input id="edit-fade-out" class="inspector-input" type="number" min="0" max="15" step="0.5" value="3.0" title="Fade Out (s)" />
               </div>
             </div>
-            <label class="toggle-inline" style="margin-top:6px;">
-              <input id="edit-music-loop" type="checkbox" checked /> Loop music to fill video duration
-            </label>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;">
+              <label class="toggle-inline">
+                <input id="edit-music-loop" type="checkbox" checked /> Loop music to fill video duration
+              </label>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <label for="edit-raw-audio-mode" style="font-size:0.74rem;font-weight:600;color:var(--ink-secondary);">Raw Video Audio:</label>
+                <select id="edit-raw-audio-mode" class="lut-select">
+                  <option value="ask" selected>Ask Before Render</option>
+                  <option value="keep">Yes — Use Raw Audio</option>
+                  <option value="mute">No — Mute Raw Audio</option>
+                </select>
+              </div>
+            </div>
           </div>
 
           <!-- Engine Options -->
@@ -712,6 +731,12 @@
       <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px;">
         <label style="font-size:0.78rem;font-weight:600;">Output Video Filename (.mp4)</label>
         <input id="modal-output-name" class="inspector-input" type="text" value="output_ui.mp4" />
+        <label style="font-size:0.78rem;font-weight:600;">Use Original Audio From Raw Videos?</label>
+        <select id="modal-raw-audio" class="inspector-input">
+          <option value="ask" selected>Ask me (Keep / Mute prompt)</option>
+          <option value="keep">Yes — Keep raw video audio</option>
+          <option value="mute">No — Mute raw video audio</option>
+        </select>
         <label style="font-size:0.78rem;font-weight:600;">Encoding Details</label>
         <div class="inspector-input" style="font-family:var(--font-mono);font-size:0.74rem;color:var(--ink-secondary);">
           MP4 · libx264 (H.264) + AAC Audio · 30 FPS
@@ -721,6 +746,26 @@
         <button class="btn btn-ghost" id="btn-cancel-modal" type="button">Cancel</button>
         <button class="btn btn-blend" id="btn-modal-preview-script" type="button">Preview Script First</button>
         <button class="btn btn-primary" id="btn-modal-start-render" type="button">Commit &amp; Render AI Edit</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       RAW VIDEO AUDIO CONFIRMATION MODAL
+       ========================================================= -->
+  <div class="modal-backdrop" id="raw-audio-modal">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h3 style="font-family:var(--font-display);font-size:1.25rem;">Use Audio From Raw Videos?</h3>
+        <button class="btn btn-ghost" id="btn-raw-audio-close" style="padding:4px 9px;" type="button">✕</button>
+      </div>
+      <p style="font-size:0.84rem;color:var(--ink-secondary);margin-bottom:16px;line-height:1.45;">
+        Do you want to keep the original sound/dialogue recorded in your raw video clips, or mute the raw video audio before rendering (e.g. for background music or silent B-roll)?
+      </p>
+      <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;">
+        <button class="btn btn-ghost" id="btn-raw-audio-cancel" type="button">Cancel</button>
+        <button class="btn btn-blend" id="btn-raw-audio-mute" type="button">No — Mute Raw Audio</button>
+        <button class="btn btn-primary" id="btn-raw-audio-keep" type="button">Yes — Use Raw Audio</button>
       </div>
     </div>
   </div>

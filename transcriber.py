@@ -16,6 +16,17 @@ if sys.platform == "win32":
 console = Console()
 
 
+def _has_audio_stream(video_path: str) -> bool:
+    """Return True if the media file contains at least one audio stream."""
+    try:
+        import av
+
+        with av.open(video_path) as container:
+            return len(container.streams.audio) > 0
+    except Exception:
+        return True
+
+
 def transcribe(
     video_path: str,
     model_size: str | None = None,
@@ -24,6 +35,10 @@ def transcribe(
     initial_prompt: str | None = None,
 ) -> list[TranscriptSegment]:
     """Transcribe audio from a video file. Returns list of TranscriptSegment."""
+    if not _has_audio_stream(video_path):
+        console.print("   🔇 No audio stream found — skipping transcription")
+        return []
+
     from faster_whisper import WhisperModel
 
     cfg = Config()
@@ -46,7 +61,11 @@ def transcribe(
     if initial_prompt:
         transcribe_kwargs["initial_prompt"] = initial_prompt
 
-    segments_gen, info = model.transcribe(video_path, **transcribe_kwargs)
+    try:
+        segments_gen, info = model.transcribe(video_path, **transcribe_kwargs)
+    except (IndexError, ValueError, RuntimeError) as exc:
+        console.print(f"   [yellow]🔇 Unable to decode audio stream ({exc}) — skipping transcription[/yellow]")
+        return []
 
     if language and language.lower() != "auto":
         console.print(f"   Language set to: [bold]{language}[/bold]")
@@ -61,25 +80,28 @@ def transcribe(
             console.print(f"   Detected language: {info.language} ({prob:.0%})")
 
     segments: list[TranscriptSegment] = []
-    for seg in segments_gen:
-        words = []
-        if seg.words:
-            words = [
-                {
-                    "word": w.word,
-                    "start": w.start,
-                    "end": w.end,
-                    "probability": w.probability,
-                }
-                for w in seg.words
-            ]
-        segments.append(
-            TranscriptSegment(
-                start_time=seg.start,
-                end_time=seg.end,
-                text=seg.text.strip(),
-                words=words,
+    try:
+        for seg in segments_gen:
+            words = []
+            if seg.words:
+                words = [
+                    {
+                        "word": w.word,
+                        "start": w.start,
+                        "end": w.end,
+                        "probability": w.probability,
+                    }
+                    for w in seg.words
+                ]
+            segments.append(
+                TranscriptSegment(
+                    start_time=seg.start,
+                    end_time=seg.end,
+                    text=seg.text.strip(),
+                    words=words,
+                )
             )
-        )
+    except (IndexError, ValueError, RuntimeError) as exc:
+        console.print(f"   [yellow]⚠ Partial/empty audio decode ({exc}) — kept {len(segments)} segment(s)[/yellow]")
 
     return segments

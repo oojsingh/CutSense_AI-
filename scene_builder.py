@@ -142,6 +142,17 @@ def build_scenes(
     for idx, group in enumerate(scenes_raw, start=1):
         start_time = group[0].timestamp
         end_time = group[-1].timestamp + frame_interval  # accurate scene end based on FPS
+        if source_file:
+            import os
+            if os.path.isfile(source_file):
+                try:
+                    from frame_extractor import _get_duration
+                    true_dur = float(_get_duration(source_file) or 0.0)
+                    if true_dur > 0:
+                        end_time = min(end_time, true_dur)
+                        start_time = min(start_time, max(0.0, true_dur - 0.5))
+                except Exception:
+                    pass
 
         # Merge descriptions: take the most common keywords / use the longest
         merged_desc = max((f.description for f in group), key=len)
